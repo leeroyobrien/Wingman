@@ -41,9 +41,9 @@ public class MainActivity extends Activity {
     private static final int REQ_PHOTOS = 3;
     private static final int MAX_PHOTOS = 20;
 
-    private EditText apiKey, myType, aboutMe, language, limit, token;
+    private EditText apiKey, myType, aboutMe, language, limit;
     private TextView status, stats;
-    private Button photoBtn;
+    private TextView photoBtn;
     private String pendingApp; // dating app to open once the bubble is on
 
     @Override
@@ -52,81 +52,189 @@ public class MainActivity extends Activity {
         CrashLog.install(this);
         SharedPreferences p = Prefs.get(this);
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(16), dp(20), dp(16), dp(32));
-        col.setBackgroundColor(Theme.BG);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Theme.BG);
 
-        // ---- header ----
+        pages = new android.widget.FrameLayout(this);
+        root.addView(pages, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        pageViews[0] = page(buildHome());
+        pageViews[1] = page(buildTools());
+        pageViews[2] = page(buildSettings());
+        for (View v : pageViews) pages.addView(v);
+
+        // bottom tabs
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setBackgroundColor(Theme.CARD);
+        String[] names = {"Home", "Tools", "Settings"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView t = new TextView(this);
+            t.setText(names[i]);
+            t.setGravity(Gravity.CENTER);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            t.setPadding(0, dp(16), 0, dp(16));
+            t.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showPage(idx); } });
+            tabViews[i] = t;
+            tabs.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        root.addView(tabs);
+        showPage(0);
+
+        setContentView(root);
+        getWindow().setStatusBarColor(Theme.BG);
+        getWindow().setNavigationBarColor(Theme.CARD);
+    }
+
+    private LinearLayout root;
+    private android.widget.FrameLayout pages;
+    private final View[] pageViews = new View[3];
+    private final TextView[] tabViews = new TextView[3];
+    private Button bubbleBtn;
+    private TextView statChecks, statLiked, statMinutes;
+
+    private void showPage(int idx) {
+        for (int i = 0; i < 3; i++) {
+            pageViews[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+            tabViews[i].setTextColor(i == idx ? Theme.FIB[0] : Theme.MUTED);
+            tabViews[i].setTypeface(i == idx ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+    }
+
+    private View page(LinearLayout content) {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Theme.BG);
+        content.setPadding(dp(20), dp(24), dp(20), dp(24));
+        sv.addView(content);
+        return sv;
+    }
+
+    private LinearLayout column() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        return c;
+    }
+
+    private TextView pageTitle(LinearLayout parent, String text, boolean mascot) {
         TextView title = new TextView(this);
-        title.setText("Wingman");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
-        title.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        title.setText(text);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setTextColor(Theme.TEXT);
-        android.graphics.drawable.Drawable mascot = getResources().getDrawable(R.drawable.mascot, null);
-        mascot.setBounds(0, 0, dp(44), dp(44));
-        title.setCompoundDrawables(mascot, null, null, null);
-        title.setCompoundDrawablePadding(dp(10));
         title.setGravity(Gravity.CENTER_VERTICAL);
-        col.addView(title);
+        if (mascot) {
+            android.graphics.drawable.Drawable m = getResources().getDrawable(R.drawable.mascot, null);
+            m.setBounds(0, 0, dp(40), dp(40));
+            title.setCompoundDrawables(m, null, null, null);
+            title.setCompoundDrawablePadding(dp(10));
+        }
+        parent.addView(title);
+        // thin Fibonacci colour line
         LinearLayout bar = new LinearLayout(this);
         for (int c : Theme.FIB) {
             View sw = new View(this);
             sw.setBackgroundColor(c);
-            bar.addView(sw, new LinearLayout.LayoutParams(0, dp(4), 1));
+            bar.addView(sw, new LinearLayout.LayoutParams(0, dp(2), 1));
         }
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
-        barLp.setMargins(0, dp(6), 0, dp(14));
-        col.addView(bar, barLp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(120), dp(2));
+        lp.setMargins(0, dp(10), 0, dp(24));
+        parent.addView(bar, lp);
+        return title;
+    }
 
-        stats = new TextView(this);
-        stats.setTextColor(Theme.TEXT);
-        stats.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        stats.setLineSpacing(0, 1.2f);
-        LinearLayout statsCard = card(col, null);
-        statsCard.setBackground(Theme.round(Theme.CARD, dp(18), Theme.FIB[0], dp(1)));
-        statsCard.addView(stats);
+    private TextView label(LinearLayout parent, String s) {
+        TextView h = new TextView(this);
+        h.setText(s);
+        h.setTextColor(Theme.MUTED);
+        h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        h.setPadding(0, dp(8), 0, dp(10));
+        parent.addView(h);
+        return h;
+    }
 
-        // ---- dating apps ----
-        LinearLayout appsCard = card(col, "Open a dating app");
-        hint(appsCard, "The bubble turns on and comes along.");
+    private LinearLayout buildHome() {
+        LinearLayout c = column();
+        pageTitle(c, "Wingman", true);
+
+        // three small numbers
+        LinearLayout nums = new LinearLayout(this);
+        statChecks = stat(nums, "checks this week", true);
+        statLiked = stat(nums, "liked this week", true);
+        statMinutes = stat(nums, "minutes today", false);
+        c.addView(nums);
+        stats = new TextView(this); // kept for the full summary text, not shown
+
+        label(c, "Open a dating app");
         LinearLayout apps = new LinearLayout(this);
-        apps.setOrientation(LinearLayout.HORIZONTAL);
-        apps.addView(appButton("\uD83D\uDD25\nTinder", "com.tinder", Theme.FIB[0]), tileLp(true));
-        apps.addView(appButton("\uD83D\uDCAC\nHinge", "co.hinge.app", Theme.FIB[1]), tileLp(true));
-        apps.addView(appButton("\uD83C\uDF78\nBreeze", "social.breeze.breeze_app", Theme.FIB[2]), tileLp(false));
-        appsCard.addView(apps);
+        apps.addView(appButton("Tinder", "com.tinder", Theme.FIB[0]), tileLp(true));
+        apps.addView(appButton("Hinge", "co.hinge.app", Theme.FIB[2]), tileLp(true));
+        apps.addView(appButton("Breeze", "social.breeze.breeze_app", Theme.FIB[4]), tileLp(false));
+        c.addView(apps);
 
-        // ---- bubble ----
-        LinearLayout bubbleCard = card(col, "Bubble");
-        LinearLayout row = new LinearLayout(this);
-        Button start = button("Start", Theme.FIB[0], true);
-        start.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { startBubble(); } });
-        Button stop = button("Stop", Theme.FIB[0], false);
-        stop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-            startService(new Intent(MainActivity.this, OverlayService.class).setAction(OverlayService.ACTION_STOP));
-            status.setText("Bubble stopped.");
+        bubbleBtn = button("Start the bubble", Theme.FIB[0], true);
+        bubbleBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            if (OverlayService.running) {
+                startService(new Intent(MainActivity.this, OverlayService.class).setAction(OverlayService.ACTION_STOP));
+                OverlayService.running = false;
+                refreshBubbleButton();
+            } else {
+                startBubble();
+            }
         } });
-        row.addView(start, tileLp(true));
-        row.addView(stop, tileLp(false));
-        bubbleCard.addView(row);
+        LinearLayout.LayoutParams blp = fullLp();
+        blp.topMargin = dp(28);
+        c.addView(bubbleBtn, blp);
+
         status = new TextView(this);
         status.setTextColor(Theme.MUTED);
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        status.setPadding(0, dp(10), 0, 0);
-        status.setText("When Android asks what to share, choose \"Entire screen\". Some dating apps block "
-                + "screenshots on certain screens; the bubble tells you when it only sees black.");
-        bubbleCard.addView(status);
+        status.setPadding(0, dp(12), 0, 0);
+        status.setGravity(Gravity.CENTER_HORIZONTAL);
+        status.setText("Tip: when Android asks what to share, choose \"Entire screen\".");
+        c.addView(status);
+        return c;
+    }
 
-        // ---- tools ----
-        LinearLayout tools = card(col, "Tools");
-        photoBtn = button("\uD83D\uDCF8  Pick my best profile photos", Theme.FIB[3], true);
+    private TextView stat(LinearLayout parent, String what, boolean gap) {
+        LinearLayout box = column();
+        box.setBackground(Theme.round(Theme.CARD, dp(16), 0, 0));
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+        TextView n = new TextView(this);
+        n.setText("0");
+        n.setTextColor(Theme.TEXT);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        box.addView(n);
+        TextView w = new TextView(this);
+        w.setText(what);
+        w.setTextColor(Theme.MUTED);
+        w.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        box.addView(w);
+        parent.addView(box, tileLp(gap));
+        return n;
+    }
+
+    private void refreshBubbleButton() {
+        if (bubbleBtn == null) return;
+        boolean on = OverlayService.running;
+        bubbleBtn.setText(on ? "Stop the bubble" : "Start the bubble");
+        bubbleBtn.setBackground(on ? Theme.round(Color.TRANSPARENT, dp(14), Theme.FIB[0], dp(1))
+                : Theme.round(Theme.FIB[0], dp(14), 0, 0));
+        bubbleBtn.setTextColor(on ? Theme.FIB[0] : Color.WHITE);
+    }
+
+    private LinearLayout buildTools() {
+        LinearLayout c = column();
+        pageTitle(c, "Tools", false);
+        LinearLayout list = column();
+        list.setBackground(Theme.round(Theme.CARD, dp(18), 0, 0));
+        c.addView(list);
+
+        photoBtn = row(list, "Pick my best photos", "Choose photos, get the best ones in order", true);
         photoBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pickPhotos(); } });
-        tools.addView(photoBtn, fullLp());
-        final Button learn = button("\uD83D\uDC98  Work out my type from my swipes", Theme.FIB[4], true);
+        final TextView learn = row(list, "Work out my type", "From the profiles you rated \uD83D\uDC4D / \uD83D\uDC4E", true);
         learn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { workOutType(learn); } });
-        tools.addView(learn, fullLp());
-        Button algo = button("\uD83E\uDDE0  How the apps' algorithms work", Theme.FIB[5], true);
+        TextView algo = row(list, "How the algorithms work", "Tinder, Hinge and Breeze tips", true);
         algo.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             TextView tv = new TextView(MainActivity.this);
             tv.setText(AlgoTips.TEXT);
@@ -135,13 +243,12 @@ public class MainActivity extends Activity {
             ScrollView sv = new ScrollView(MainActivity.this);
             sv.addView(tv);
             new AlertDialog.Builder(MainActivity.this)
-                    .setTitle("Tinder, Hinge and Breeze")
+                    .setTitle("How the algorithms work")
                     .setView(sv)
                     .setPositiveButton("Got it", null)
                     .show();
         } });
-        tools.addView(algo, fullLp());
-        Button share = button("Share tip log with Claude", Theme.FIB[5], false);
+        TextView share = row(list, "Share tip log", "Send everything the bubble said to Claude", false);
         share.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             String log = TipLog.read(MainActivity.this);
             if (log.isEmpty()) { toast("No tips logged yet"); return; }
@@ -149,22 +256,58 @@ public class MainActivity extends Activity {
                     .putExtra(Intent.EXTRA_TEXT, "My Wingman tip log:\n\n" + log);
             startActivity(Intent.createChooser(send, "Share tip log"));
         } });
-        tools.addView(share, fullLp());
-        LinearLayout row2 = new LinearLayout(this);
-        Button clearSwipes = button("Forget swipes", Theme.MUTED, false);
+
+        label(c, "");
+        TextView clearSwipes = link(c, "Forget my ratings");
         clearSwipes.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-            TipLog.clearSwipes(MainActivity.this); toast("Swipes forgotten");
+            TipLog.clearSwipes(MainActivity.this); toast("Ratings forgotten");
         } });
-        Button clear = button("Clear tip log", Theme.MUTED, false);
+        TextView clear = link(c, "Clear tip log");
         clear.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             TipLog.clear(MainActivity.this); toast("Log cleared");
         } });
-        row2.addView(clearSwipes, tileLp(true));
-        row2.addView(clear, tileLp(false));
-        tools.addView(row2, fullLp());
+        return c;
+    }
 
-        // ---- settings ----
-        LinearLayout set = card(col, "Settings");
+    /** A list row; returns the title view (clicks on the whole row go to it). */
+    private TextView row(LinearLayout list, String title, String sub, boolean divider) {
+        LinearLayout r = column();
+        r.setPadding(dp(16), dp(14), dp(16), dp(14));
+        final TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Theme.TEXT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        r.addView(t);
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextColor(Theme.MUTED);
+        s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        r.addView(s);
+        r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { t.performClick(); } });
+        list.addView(r);
+        if (divider) {
+            View d = new View(this);
+            d.setBackgroundColor(Theme.FIELD);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            lp.setMargins(dp(16), 0, dp(16), 0);
+            list.addView(d, lp);
+        }
+        return t;
+    }
+
+    private TextView link(LinearLayout parent, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Theme.MUTED);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        t.setPadding(dp(4), dp(12), dp(4), dp(12));
+        parent.addView(t);
+        return t;
+    }
+
+    private LinearLayout buildSettings() {
+        LinearLayout set = column();
+        pageTitle(set, "Settings", false);
         apiKey = field(set, "Claude API key", "sk-ant-...", Prefs.str(this, Prefs.API_KEY), false);
         apiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         myType = field(set, "My type", "Who you're looking for", Prefs.str(this, Prefs.MY_TYPE), true);
@@ -172,29 +315,18 @@ public class MainActivity extends Activity {
         language = field(set, "Tip language", "Empty = same as the chat", Prefs.str(this, Prefs.LANGUAGE), false);
         limit = field(set, "Daily limit in minutes (0 = no limit)", "45", String.valueOf(Prefs.limitMinutes(this)), false);
         limit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        token = field(set, "GitHub token (only if the repo is private)", "Leave empty for a public repo",
-                Prefs.get(this).getString(Updater.TOKEN, ""), false);
-        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        LinearLayout row3 = new LinearLayout(this);
+
         Button save = button("Save", Theme.FIB[0], true);
         save.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { save(); toast("Saved"); } });
-        Button test = button("\uD83D\uDD27 Test setup", Theme.FIB[0], false);
-        test.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testSetup(); } });
-        row3.addView(save, tileLp(true));
-        row3.addView(test, tileLp(false));
-        LinearLayout.LayoutParams r3 = fullLp();
-        r3.topMargin = dp(14);
-        set.addView(row3, r3);
-        Button upd = button("\u2B07\uFE0F Check for updates (you have version " + Updater.currentCode(this) + ")", Theme.FIB[2], false);
-        upd.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { checkUpdate(true); } });
-        set.addView(upd, fullLp());
+        LinearLayout.LayoutParams slp = fullLp();
+        slp.topMargin = dp(20);
+        set.addView(save, slp);
 
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Theme.BG);
-        sv.addView(col);
-        setContentView(sv);
-        getWindow().setStatusBarColor(Theme.BG);
-        getWindow().setNavigationBarColor(Theme.BG);
+        TextView test = link(set, "Test my setup");
+        test.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testSetup(); } });
+        TextView upd = link(set, "Check for updates  \u00B7  version " + Updater.currentCode(this));
+        upd.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { checkUpdate(true); } });
+        return set;
     }
 
     // ---------- layout helpers ----------
@@ -262,8 +394,11 @@ public class MainActivity extends Activity {
     }
 
     private Button appButton(String label, final String pkg, int color) {
-        Button b = button(label, color, true);
-        b.setMinHeight(dp(76));
+        Button b = button(label, color, false);
+        b.setBackground(Theme.round(Theme.CARD, dp(16), 0, 0));
+        b.setTextColor(color);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        b.setMinHeight(dp(64));
         b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { openApp(pkg); } });
         return b;
     }
@@ -377,7 +512,13 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Close", null)
                     .show();
         }
-        stats.setText("\uD83D\uDCCA " + TipLog.weekStats(this));
+        stats.setText(TipLog.weekStats(this));
+        int[] n = TipLog.lastNumbers;
+        statChecks.setText(String.valueOf(n[0]));
+        statLiked.setText(String.valueOf(n[2]));
+        int lim = Prefs.limitMinutes(this);
+        statMinutes.setText((Prefs.usedToday(this) / 60000L) + (lim > 0 ? "/" + lim : ""));
+        refreshBubbleButton();
     }
 
     private EditText field(LinearLayout parent, String label, String hint, String value, boolean multi) {
@@ -414,7 +555,6 @@ public class MainActivity extends Activity {
                 .putString(Prefs.ABOUT_ME, aboutMe.getText().toString().trim())
                 .putString(Prefs.LANGUAGE, language.getText().toString().trim())
                 .putString(Prefs.LIMIT_MIN, limit.getText().toString().trim())
-                .putString(Updater.TOKEN, token.getText().toString().trim())
                 .apply();
     }
 
@@ -492,7 +632,7 @@ public class MainActivity extends Activity {
             final JSONObject fr = res; final String fe = err;
             runOnUiThread(new Runnable() { @Override public void run() {
                 photoBtn.setEnabled(true);
-                photoBtn.setText("\uD83D\uDCF8 Pick my best profile photos");
+                photoBtn.setText("Pick my best photos");
                 if (fr == null) toast("Oops: " + fe); else showPhotoPicks(fr, uris);
             } });
         } }).start();
@@ -602,7 +742,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void workOutType(final Button btn) {
+    private void workOutType(final TextView btn) {
         save();
         final int n = TipLog.swipeCount(this);
         if (n < 5) {
@@ -620,7 +760,7 @@ public class MainActivity extends Activity {
             final String fr = result, fe = err;
             runOnUiThread(new Runnable() { @Override public void run() {
                 btn.setEnabled(true);
-                btn.setText("Work out my type from my swipes");
+                btn.setText("Work out my type");
                 if (fr == null) { toast("Oops: " + fe); return; }
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("Your type, from " + n + " swipes")

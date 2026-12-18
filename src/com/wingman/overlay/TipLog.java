@@ -64,6 +64,9 @@ public final class TipLog {
         return s.isEmpty() ? 0 : s.split("\n").length;
     }
 
+    /** checks, chats, liked, passed, desperate, flags from the last weekStats() call. */
+    public static int[] lastNumbers = new int[6];
+
     /** A short summary of the last 7 days for the main screen. */
     public static synchronized String weekStats(Context c) {
         java.util.Set<String> days = new java.util.HashSet<>();
@@ -87,6 +90,7 @@ public final class TipLog {
             if (a < 0 || b < a || !days.contains(l.substring(a + 1, b))) continue;
             if (l.startsWith("LIKED")) liked++; else if (l.startsWith("PASSED")) passed++;
         }
+        lastNumbers = new int[]{checks, chats, liked, passed, desperate, flags};
         long mins = Prefs.usedToday(c) / 60000L;
         int lim = Prefs.limitMinutes(c);
         return "Last 7 days: " + checks + " screens checked (" + chats + " chats), "
