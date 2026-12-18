@@ -1,0 +1,4 @@
+build/
+Wingman.apk
+*.keystore
+*.idsig

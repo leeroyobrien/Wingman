@@ -1,0 +1,547 @@
+package com.wingman.overlay;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.nio.ByteBuffer;
+
+/** Shows the floating paperclip, grabs the screen on tap, and shows Claude's tips in a pop-up. */
+public class OverlayService extends Service {
+    public static final String ACTION_START = "start";
+    public static final String ACTION_STOP = "stop";
+    public static final String EXTRA_CODE = "code";
+    public static final String EXTRA_DATA = "data";
+    private static final String CHANNEL = "wingman";
+    /** True while the bubble is up, so the main screen can launch dating apps straight away. */
+    public static volatile boolean running;
+
+    private WindowManager wm;
+    private Handler main;
+    private HandlerThread bgThread;
+    private Handler bg;
+
+    private MediaProjection projection;
+    private VirtualDisplay display;
+    private ImageReader reader;
+    private Image latest; // only touched on bg thread
+    private int capW, capH;
+
+    private TextView bubble;
+    private WindowManager.LayoutParams bubbleLp;
+    private View popup;
+    private boolean busy;
+    private boolean warned, halfShown;
+    private long lastTick;
+    private static final long TICK_MS = 30000;
+    private final Runnable ticker = new Runnable() { @Override public void run() { tick(); } };
+
+    private interface BitmapCallback { void onBitmap(Bitmap b); }
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        CrashLog.install(this);
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        main = new Handler(Looper.getMainLooper());
+        bgThread = new HandlerThread("wingman-capture");
+        bgThread.start();
+        bg = new Handler(bgThread.getLooper());
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        try {
+            return doStart(intent);
+        } catch (Throwable t) {
+            CrashLog.save(this, "Starting the bubble failed", t);
+            toast("Wingman couldn't start: " + t.getClass().getSimpleName() + ". Open Wingman to see details.");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+    }
+
+    private int doStart(Intent intent) {
+        if (intent == null || ACTION_STOP.equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        startInForeground();
+        if (projection == null) {
+            int code = intent.getIntExtra(EXTRA_CODE, 0);
+            Intent data = intent.getParcelableExtra(EXTRA_DATA);
+            if (data == null) { stopSelf(); return START_NOT_STICKY; }
+            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+            projection = mpm.getMediaProjection(code, data);
+            if (projection == null) { stopSelf(); return START_NOT_STICKY; }
+            projection.registerCallback(new MediaProjection.Callback() {
+                @Override public void onStop() { main.post(new Runnable() { @Override public void run() { stopSelf(); } }); }
+            }, main);
+            startCapture();
+        }
+        running = true;
+        if (bubble == null) { addBubble(); toast("Wingman is on: look for the little paperclip on the right side"); }
+        lastTick = System.currentTimeMillis();
+        main.removeCallbacks(ticker);
+        main.postDelayed(ticker, TICK_MS);
+        if (Prefs.limitReached(this)) timeUp();
+        return START_NOT_STICKY;
+    }
+
+    private void startInForeground() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Wingman bubble", NotificationManager.IMPORTANCE_LOW));
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, OverlayService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open = PendingIntent.getActivity(this, 2,
+                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setContentTitle("Wingman is on")
+                .setContentText("Tap the paperclip on your dating app for tips")
+                .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
+                .setOngoing(true)
+                .build();
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        } else {
+            startForeground(1, n);
+        }
+    }
+
+    // ---------- daily time limit ----------
+
+    private void tick() {
+        long now = System.currentTimeMillis();
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (pm.isInteractive()) Prefs.addUsed(this, Math.min(now - lastTick, TICK_MS * 2));
+        lastTick = now;
+        int lim = Prefs.limitMinutes(this);
+        long left = lim * 60000L - Prefs.usedToday(this);
+        if (lim > 0 && left <= 0) { timeUp(); return; }
+        if (lim > 0 && !halfShown && left <= lim * 30000L && left > 5 * 60000L && !busy) {
+            halfShown = true;
+            showMessage("\uD83D\uDD04 Halfway: you've used " + (lim / 2) + " of your " + lim + " minutes today. "
+                    + "Switch apps now: try your other dating app, or take a short break and come back later.");
+        }
+        if (lim > 0 && !warned && left <= 5 * 60000L && !busy) {
+            warned = true;
+            showMessage("\u23F0 About 5 minutes left for today. Time to wrap up your chats.");
+        }
+        main.postDelayed(ticker, TICK_MS);
+    }
+
+    private void timeUp() {
+        main.removeCallbacks(ticker);
+        LinearLayout card = newCard();
+        card.addView(line("\u270B That's enough for today!", Theme.FIB[0], true));
+        card.addView(line("You've been on the dating apps for " + Prefs.limitMinutes(this) + " minutes. "
+                + "Wait until tomorrow; nobody falls for someone who's online all day anyway.", Theme.TEXT, false));
+        card.addView(line("Switch apps and do something else: bake something, play a game, read a chapter, "
+                + "or text a friend.", Theme.TEXT, false));
+        TextView go = line("\uD83C\uDFE0 Close the dating app", Theme.FIB[5], true);
+        go.setPadding(0, dp(12), 0, dp(4));
+        go.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(home);
+            stopSelf();
+        } });
+        card.addView(go);
+        showCard(card);
+        if (bubble != null) bubble.setVisibility(View.GONE);
+        // Stop on our own after a minute even if they don't tap anything.
+        main.postDelayed(new Runnable() { @Override public void run() { stopSelf(); } }, 60000);
+    }
+
+    // ---------- screen capture ----------
+
+    private void startCapture() {
+        DisplayMetrics dm = new DisplayMetrics();
+        DisplayManager dmgr = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+        dmgr.getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(dm);
+        int w = dm.widthPixels, h = dm.heightPixels;
+        int dpi = getResources().getDisplayMetrics().densityDpi;
+        float scale = Math.min(1f, 720f / Math.min(w, h)); // keep uploads small and fast
+        capW = Math.round(w * scale) & ~1;
+        capH = Math.round(h * scale) & ~1;
+
+        reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 3);
+        reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() { @Override public void onImageAvailable(ImageReader r) {
+            Image img = null;
+            try { img = r.acquireLatestImage(); } catch (Exception ignored) {}
+            if (img != null) {
+                if (latest != null) latest.close();
+                latest = img;
+            }
+        } }, bg);
+        display = projection.createVirtualDisplay("wingman", capW, capH, dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, bg);
+    }
+
+    /** Hides our own views, waits for a fresh frame, then hands back a bitmap on the main thread. */
+    private void grab(final BitmapCallback done) {
+        bg.postDelayed(new Runnable() { @Override public void run() {
+            Bitmap bmp = null;
+            if (latest != null) {
+                try { bmp = toBitmap(latest); } catch (Exception ignored) {}
+            }
+            final Bitmap result = bmp;
+            main.post(new Runnable() { @Override public void run() { done.onBitmap(result); } });
+        } }, 450);
+    }
+
+    private Bitmap toBitmap(Image img) {
+        Image.Plane p = img.getPlanes()[0];
+        ByteBuffer buf = p.getBuffer();
+        buf.rewind();
+        int pixelStride = p.getPixelStride();
+        int rowStride = p.getRowStride();
+        int w = img.getWidth(), h = img.getHeight();
+        int padded = rowStride / pixelStride;
+        Bitmap b = Bitmap.createBitmap(padded, h, Bitmap.Config.ARGB_8888);
+        b.copyPixelsFromBuffer(buf);
+        return padded == w ? b : Bitmap.createBitmap(b, 0, 0, w, h);
+    }
+
+    private static boolean looksBlack(Bitmap b) {
+        int dark = 0, total = 0;
+        for (int y = 0; y < b.getHeight(); y += Math.max(1, b.getHeight() / 40)) {
+            for (int x = 0; x < b.getWidth(); x += Math.max(1, b.getWidth() / 20)) {
+                int c = b.getPixel(x, y);
+                total++;
+                if (Color.red(c) + Color.green(c) + Color.blue(c) < 30) dark++;
+            }
+        }
+        return total > 0 && dark > total * 0.97;
+    }
+
+    // ---------- bubble ----------
+
+    private int overlayType() {
+        return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+    }
+
+    private void addBubble() {
+        bubble = new TextView(this);
+        bubble.setText("");
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        bubble.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Theme.BG);
+        bg.setStroke(dp(2), Theme.FIB[0]);
+        android.graphics.drawable.Drawable face = getResources().getDrawable(R.drawable.mascot, null);
+        android.graphics.drawable.LayerDrawable layers =
+                new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{bg, face});
+        layers.setLayerInset(1, dp(4), dp(4), dp(4), dp(4));
+        bubble.setBackground(layers);
+        bubble.setElevation(dp(6));
+
+        int size = dp(56);
+        bubbleLp = new WindowManager.LayoutParams(size, size, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        bubbleLp.gravity = Gravity.TOP | Gravity.START;
+        bubbleLp.x = getResources().getDisplayMetrics().widthPixels - size - dp(8);
+        bubbleLp.y = getResources().getDisplayMetrics().heightPixels / 3;
+
+        bubble.setOnTouchListener(new View.OnTouchListener() {
+            int startX, startY; float downX, downY; boolean moved;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = bubbleLp.x; startY = bubbleLp.y;
+                        downX = e.getRawX(); downY = e.getRawY(); moved = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int dx = (int) (e.getRawX() - downX), dy = (int) (e.getRawY() - downY);
+                        if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) moved = true;
+                        if (moved) {
+                            bubbleLp.x = startX + dx; bubbleLp.y = startY + dy;
+                            wm.updateViewLayout(bubble, bubbleLp);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (!moved) onBubbleTap();
+                        return true;
+                }
+                return false;
+            }
+        });
+        wm.addView(bubble, bubbleLp);
+    }
+
+    private void onBubbleTap() {
+        if (Prefs.limitReached(this)) { timeUp(); return; }
+        if (busy) { toast("Still thinking..."); return; }
+        if (popup != null) { removePopup(); return; } // tap again to close
+        busy = true;
+        bubble.setVisibility(View.INVISIBLE);
+        grab(new BitmapCallback() { @Override public void onBitmap(final Bitmap bmp) {
+            bubble.setVisibility(View.VISIBLE);
+            if (bmp == null) {
+                busy = false;
+                showMessage("I couldn't see the screen. Stop and start the bubble again from the Wingman app.");
+                return;
+            }
+            if (looksBlack(bmp)) {
+                busy = false;
+                showMessage("This screen is blocked for screenshots by the app, so I only see black. "
+                        + "Try the chat list or a different screen.");
+                return;
+            }
+            bubble.setAlpha(0.45f); // dimmed while thinking
+            showMessage("Hmm, let me have a look...");
+            new Thread(new Runnable() { @Override public void run() {
+                JSONObject res = null; String err = null;
+                try { res = ClaudeClient.analyze(OverlayService.this, bmp); } catch (Exception e) { err = e.getMessage(); }
+                final JSONObject fres = res; final String ferr = err;
+                main.post(new Runnable() { @Override public void run() {
+                    busy = false;
+                    if (bubble != null) bubble.setAlpha(1f);
+                    if (fres != null) { showTips(fres); logTips(fres); }
+                    else showMessage("Oops: " + ferr);
+                } });
+            } }).start();
+        } });
+    }
+
+    // ---------- pop-up ----------
+
+    private void removePopup() {
+        if (popup != null) {
+            try { wm.removeView(popup); } catch (Exception ignored) {}
+            popup = null;
+        }
+    }
+
+    private LinearLayout newCard() {
+        removePopup();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(14);
+        card.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Theme.CARD);
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(2), Theme.FIB[0]);
+        card.setBackground(bg);
+        card.setElevation(dp(8));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        TextView t = new TextView(this);
+        t.setText(" Wingman");
+        android.graphics.drawable.Drawable m = getResources().getDrawable(R.drawable.mascot, null);
+        m.setBounds(0, 0, dp(28), dp(28));
+        t.setCompoundDrawables(m, null, null, null);
+        t.setCompoundDrawablePadding(dp(6));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(Theme.TEXT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView x = new TextView(this);
+        x.setText("\u2715");
+        x.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        x.setTextColor(Theme.MUTED);
+        x.setPadding(dp(12), 0, dp(4), 0);
+        x.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { removePopup(); } });
+        head.addView(x);
+        card.addView(head);
+        return card;
+    }
+
+    private void showCard(LinearLayout card) {
+        ScrollView sv = new ScrollView(this);
+        sv.addView(card);
+        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.5);
+        sv.measure(View.MeasureSpec.makeMeasureSpec(getResources().getDisplayMetrics().widthPixels - dp(24), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int h = Math.min(maxH, sv.getMeasuredHeight());
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, h, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP;
+        lp.y = dp(40);
+        lp.horizontalMargin = 0.03f;
+        popup = sv;
+        wm.addView(sv, lp);
+    }
+
+    private TextView line(String s, int color, boolean bold) {
+        TextView tv = new TextView(this);
+        tv.setText(s);
+        tv.setTextColor(color);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        if (bold) tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(0, dp(6), 0, 0);
+        return tv;
+    }
+
+    private void showMessage(String msg) {
+        LinearLayout card = newCard();
+        card.addView(line(msg, Theme.TEXT, false));
+        showCard(card);
+    }
+
+    private void showTips(JSONObject r) {
+        LinearLayout card = newCard();
+        String headline = r.optString("headline");
+        if (!headline.isEmpty()) card.addView(line(headline, Theme.TEXT, false));
+
+        String verdict = r.optString("type_verdict");
+        String typeNote = r.optString("type_note");
+        if ("off_type".equals(verdict)) {
+            card.addView(line("\u26A0\uFE0F Not your type: " + typeNote, Theme.FIB[0], true));
+        } else if ("partial".equals(verdict)) {
+            card.addView(line("\uD83E\uDD14 Partly your type: " + typeNote, Theme.FIB[3], false));
+        } else if ("match".equals(verdict)) {
+            card.addView(line("\u2705 Your type: " + typeNote, Color.parseColor("#5BD17A"), false));
+        }
+
+        String flags = r.optString("red_flags");
+        if (!flags.isEmpty()) {
+            card.addView(line("\uD83D\uDEA8 Watch out: " + flags, Theme.FIB[0], true));
+        }
+
+        if (r.optBoolean("desperate")) {
+            card.addView(line("\uD83D\uDEA9 Careful, this reads a bit desperate: " + r.optString("desperate_note"),
+                    Theme.FIB[0], true));
+        }
+
+        String next = r.optString("next_move");
+        if (!next.isEmpty()) card.addView(line("\uD83C\uDFAF Next move: " + next, Theme.FIB[4], true));
+
+        JSONArray sug = r.optJSONArray("suggestions");
+        if (sug != null && sug.length() > 0) {
+            boolean mine = "my_profile".equals(r.optString("screen"));
+            card.addView(line(mine ? "\u270F\uFE0F Better profile text (tap to copy, then paste it in yourself):"
+                    : "\uD83D\uDCAC Try saying (tap to copy):", Theme.TEXT, true));
+            for (int i = 0; i < sug.length(); i++) {
+                final String s = sug.optString(i);
+                TextView tv = line("\u2022 " + s, Theme.FIB[5], false);
+                tv.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("wingman", s));
+                    toast("Copied. Paste it and send it yourself.");
+                } });
+                card.addView(tv);
+            }
+        }
+
+        String tip = r.optString("tip");
+        if (!tip.isEmpty()) card.addView(line(("my_profile".equals(r.optString("screen")) ? "\uD83D\uDCF8 " : "\uD83D\uDCA1 ") + tip, Theme.MUTED, false));
+
+        final String person = r.optString("person_summary");
+        if ("profile".equals(r.optString("screen")) && !person.isEmpty()) {
+            card.addView(line("Would you swipe right? (teaches me your type)", Theme.MUTED, false));
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, dp(6), 0, 0);
+            row.addView(swipeButton("\uD83D\uDC4D Yes", true, person),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(swipeButton("\uD83D\uDC4E No", false, person),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            card.addView(row);
+        }
+        showCard(card);
+    }
+
+    private TextView swipeButton(String label, final boolean liked, final String person) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setGravity(Gravity.CENTER);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        b.setTextColor(Theme.TEXT);
+        b.setPadding(dp(8), dp(10), dp(8), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(Theme.FIELD);
+        b.setBackground(bg);
+        b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            TipLog.addSwipe(OverlayService.this, liked, person);
+            int n = TipLog.swipeCount(OverlayService.this);
+            toast("Noted (" + n + " so far). Now swipe in the app yourself.");
+            removePopup();
+        } });
+        return b;
+    }
+
+    private void logTips(JSONObject r) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Screen: ").append(r.optString("screen")).append('\n');
+        sb.append("Saw: ").append(r.optString("headline")).append('\n');
+        if (!r.optString("person_summary").isEmpty()) sb.append("Person: ").append(r.optString("person_summary")).append('\n');
+        sb.append("Type: ").append(r.optString("type_verdict")).append(" - ").append(r.optString("type_note")).append('\n');
+        if (r.optBoolean("desperate")) sb.append("Desperate flag: ").append(r.optString("desperate_note")).append('\n');
+        JSONArray sug = r.optJSONArray("suggestions");
+        if (sug != null) for (int i = 0; i < sug.length(); i++) sb.append("Suggested: ").append(sug.optString(i)).append('\n');
+        if (!r.optString("next_move").isEmpty()) sb.append("Next move: ").append(r.optString("next_move")).append('\n');
+        if (!r.optString("red_flags").isEmpty()) sb.append("Red flags: ").append(r.optString("red_flags")).append('\n');
+        if (!r.optString("tip").isEmpty()) sb.append("Tip: ").append(r.optString("tip")).append('\n');
+        TipLog.add(this, sb.toString());
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        main.removeCallbacksAndMessages(null);
+        removePopup();
+        if (bubble != null) { try { wm.removeView(bubble); } catch (Exception ignored) {} bubble = null; }
+        if (display != null) display.release();
+        if (projection != null) projection.stop();
+        bg.post(new Runnable() { @Override public void run() {
+            if (latest != null) { latest.close(); latest = null; }
+            if (reader != null) reader.close();
+            bgThread.quitSafely();
+        } });
+        super.onDestroy();
+    }
+}
