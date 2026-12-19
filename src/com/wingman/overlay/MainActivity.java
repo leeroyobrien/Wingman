@@ -276,13 +276,22 @@ public class MainActivity extends Activity {
                     .setPositiveButton("Got it", null)
                     .show();
         } });
-        TextView share = row(list, "Share tip log", "Send everything the bubble said to Claude", false);
+        TextView share = row(list, "Share tip log", "Send everything the bubble said to Claude", true);
         share.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             String log = TipLog.read(MainActivity.this);
             if (log.isEmpty()) { toast("No tips logged yet"); return; }
             Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, "My Wingman tip log:\n\n" + log);
             startActivity(Intent.createChooser(send, "Share tip log"));
+        } });
+
+        TextView wlog = row(list, "Share detection log", "What automatic mode saw you tap (for fixing it)", false);
+        wlog.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            String log = Prefs.get(MainActivity.this).getString("watch_log", "");
+            String head = "Automatic mode on: " + SwipeWatcher.isOn(MainActivity.this) + "\n";
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, "Wingman detection log\n" + head + (log.isEmpty() ? "(nothing seen yet)" : log));
+            startActivity(Intent.createChooser(send, "Share detection log"));
         } });
 
         label(c, "");

@@ -29,6 +29,7 @@ public class SwipeWatcher extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e.getEventType() != AccessibilityEvent.TYPE_VIEW_CLICKED) return;
         String label = describe(e);
+        debug(e.getPackageName() + ": " + (label.isEmpty() ? "(no label)" : label));
         if (label.isEmpty()) return;
         Boolean liked = null;
         if (matches(label, PASS)) liked = false;
@@ -85,4 +86,21 @@ public class SwipeWatcher extends AccessibilityService {
     }
 
     @Override public void onInterrupt() {}
+
+    @Override protected void onServiceConnected() {
+        Toast.makeText(this, "Wingman automatic mode is on", Toast.LENGTH_SHORT).show();
+        debug("service connected");
+    }
+
+    /** Keeps the last 40 taps seen in the dating apps, so detection can be tuned. */
+    private void debug(String line) {
+        android.content.SharedPreferences p = Prefs.get(this);
+        String old = p.getString("watch_log", "");
+        String stamp = new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new java.util.Date());
+        String all = stamp + " " + line + "\n" + old;
+        String[] lines = all.split("\n");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(40, lines.length); i++) sb.append(lines[i]).append('\n');
+        p.edit().putString("watch_log", sb.toString()).apply();
+    }
 }
