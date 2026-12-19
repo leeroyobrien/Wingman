@@ -15,8 +15,8 @@ import java.util.Locale;
  * Wingman learns your type without extra taps. It only reads; it never taps or swipes anything.
  */
 public class SwipeWatcher extends AccessibilityService {
-    private static final String[] LIKE = {"like", "heart", "rose", "super like", "superlike", "yes", "vind ik leuk"};
-    private static final String[] PASS = {"nope", "pass", "skip", "dislike", "not interested", "no thanks", "remove", "close"};
+    private static final String[] LIKE = {"like", "heart", "rose", "super like", "superlike", "vind ik leuk"};
+    private static final String[] PASS = {"nope", "pass", "skip", "dislike", "not interested"};
     private long lastRecord;
 
     public static boolean isOn(Context c) {
@@ -28,31 +28,55 @@ public class SwipeWatcher extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
         int type = e.getEventType();
-        String label = describe(e);
-        if (type != AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            // Swipes aren't clicks. Look for the LIKE / NOPE stamp the app shows while a card flies away.
-            if (label.isEmpty() || label.length() > 40) return;
+        final String label = describe(e);
+        final String app = String.valueOf(e.getPackageName());
+        boolean click = type == AccessibilityEvent.TYPE_VIEW_CLICKED;
+        if (!click) {
+            // Swipes aren't clicks. Only a short LIKE / NOPE stamp on the card counts; the button bar
+            // ("gamepad") redraws both buttons during a swipe, so it says nothing about the direction.
+            if (label.isEmpty() || label.length() > 40 || label.contains("gamepad")) return;
             if (!(matches(label, LIKE) || matches(label, PASS))) return;
-            debug(e.getPackageName() + " [" + AccessibilityEvent.eventTypeToString(type) + "]: " + label);
+            debug(app + " [" + AccessibilityEvent.eventTypeToString(type) + "]: " + label);
         } else {
-            debug(e.getPackageName() + ": " + (label.isEmpty() ? "(no label)" : label));
+            debug(app + ": " + (label.isEmpty() ? "(no label)" : label));
         }
-        if (label.isEmpty()) return;
-        Boolean liked = null;
-        if (matches(label, PASS)) liked = false;
-        else if (matches(label, LIKE)) liked = true;
+        final Boolean liked = verdict(label);
         if (liked == null) return;
         long now = System.currentTimeMillis();
-        if (now - lastRecord < 1500) return; // one rating per tap
-        lastRecord = now;
+        if (click) {
+            // A tap is certain: it wins over any swipe guess still waiting.
+            handler.removeCallbacksAndMessages(null);
+            if (now - lastRecord < 1500 && lastWasClick) return;
+            record(liked, app, true);
+        } else {
+            if (now - lastRecord < 1500) return;
+            handler.removeCallbacksAndMessages(null);
+            handler.postDelayed(new Runnable() { @Override public void run() { record(liked, app, false); } }, 700);
+        }
+    }
 
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean lastWasClick;
+
+    /** true = like, false = pass, null = neither. Likes are checked first: "dislike" is in PASS on its own. */
+    private static Boolean verdict(String label) {
+        if (label.contains("dislike")) return false;
+        boolean like = matches(label, LIKE), pass = matches(label, PASS);
+        if (like && !pass) return true;
+        if (pass && !like) return false;
+        return null; // both or neither: too unsure to guess
+    }
+
+    private void record(boolean liked, String app, boolean fromClick) {
+        lastRecord = System.currentTimeMillis();
+        lastWasClick = fromClick;
         String person = OverlayService.recentPerson(); // from the last bubble scan, if fresh
         if (person.isEmpty()) person = screenText();
         if (person.isEmpty()) person = "(profile not scanned)";
-        String app = String.valueOf(e.getPackageName());
         TipLog.addSwipe(this, liked, "[" + app + "] " + person);
+        debug("=> saved as " + (liked ? "LIKE" : "PASS") + (fromClick ? " (tap)" : " (swipe)"));
         OverlayService.onRated();
-        Toast.makeText(this, (liked ? "\uD83D\uDC4D" : "\uD83D\uDC4E") + " noted ("
+        Toast.makeText(this, (liked ? "\uD83D\uDC4D like" : "\uD83D\uDC4E pass") + " noted ("
                 + TipLog.swipeCount(this) + ")", Toast.LENGTH_SHORT).show();
     }
 
