@@ -156,6 +156,12 @@ public class MainActivity extends Activity {
     private LinearLayout buildHome() {
         LinearLayout c = column();
         pageTitle(c, "Wingman", true);
+        TextView ver = new TextView(this);
+        ver.setText("Version " + Updater.currentCode(this) + "  \u00B7  updated from GitHub \u2705");
+        ver.setTextColor(Theme.FIB[4]);
+        ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        ver.setPadding(0, 0, 0, dp(16));
+        c.addView(ver);
 
         // three small numbers
         LinearLayout nums = new LinearLayout(this);
