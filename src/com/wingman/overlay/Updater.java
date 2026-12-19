@@ -18,7 +18,7 @@ import java.net.URL;
 
 /** Checks GitHub releases for a newer Wingman.apk and installs it (Android asks you to confirm). */
 public final class Updater {
-    public static final String REPO = "Leeroy-bit-droid/wingman";
+    public static final String REPO = "leeroyobrien/Wingman";
     public static final String TOKEN = "github_token"; // only needed if the repo is private
 
     private Updater() {}
