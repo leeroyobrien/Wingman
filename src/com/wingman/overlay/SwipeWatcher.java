@@ -55,6 +55,7 @@ public class SwipeWatcher extends AccessibilityService {
         final String label = describe(e);
         final String app = String.valueOf(e.getPackageName());
         boolean click = type == AccessibilityEvent.TYPE_VIEW_CLICKED;
+        if (app.startsWith("co.hinge")) { hinge(e, click, label, app); return; }
         if (!click) {
             // Swipes aren't clicks. Only a short LIKE / NOPE stamp on the card counts; the button bar
             // ("gamepad") redraws both buttons during a swipe, so it says nothing about the direction.
@@ -106,6 +107,35 @@ public class SwipeWatcher extends AccessibilityService {
     private boolean lastWasClick;
 
     /** true = like, false = pass, null = neither. Likes are checked first: "dislike" is in PASS on its own. */
+    /**
+     * Hinge has no swiping. Every photo and prompt has its own heart, and tapping one only opens the
+     * "Send like" sheet, so a like only counts once "Send like" is tapped. Not interested is the X in
+     * the bottom-left corner.
+     */
+    private void hinge(AccessibilityEvent e, boolean click, String label, String app) {
+        if (!click) return; // the hearts redraw all the time; only taps mean anything here
+        boolean bottomLeft = false;
+        try {
+            AccessibilityNodeInfo src = e.getSource();
+            if (src != null) {
+                android.graphics.Rect r = new android.graphics.Rect();
+                src.getBoundsInScreen(r);
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                bottomLeft = r.centerX() < dm.widthPixels * 0.3 && r.centerY() > dm.heightPixels * 0.7
+                        && r.width() < dm.widthPixels * 0.3;
+            }
+        } catch (Exception ignored) {}
+        debug(app + ": " + (label.isEmpty() ? "(no label)" : label) + (bottomLeft ? " [bottom-left]" : ""));
+        Boolean liked = null;
+        if (label.contains("send") && (label.contains("like") || label.contains("rose"))) liked = true;
+        else if (matches(label, PASS) || label.contains("remove") || label.contains("not for me")) liked = false;
+        else if (bottomLeft && !label.contains("send") && !label.contains("like") && !label.contains("comment")) liked = false;
+        if (liked == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastRecord < 1500) return;
+        record(liked, app, true);
+    }
+
     private static Boolean verdict(String label) {
         if (label.contains("dislike")) return false;
         boolean like = matches(label, LIKE), pass = matches(label, PASS);
