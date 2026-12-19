@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
@@ -242,6 +243,19 @@ public class OverlayService extends Service {
             showMessage("\u23F0 About 5 minutes left for today. Time to wrap up your chats.");
         }
         main.postDelayed(ticker, TICK_MS);
+    }
+
+    /**
+     * Which dating app is open: asked from the phone in automatic mode, otherwise the app you opened
+     * through Wingman (or last seen). Null when it can't tell.
+     */
+    static String knownApp(Context c) {
+        if (SwipeWatcher.instance != null) {
+            String a = SwipeWatcher.currentApp();
+            if (a != null) return a;
+        }
+        String last = Prefs.get(c).getString("last_app", null);
+        return isDating(last) ? last : null;
     }
 
     private static boolean isDating(String app) {
@@ -667,9 +681,9 @@ public class OverlayService extends Service {
     private void showTips(JSONObject r) {
         String screen = r.optString("screen");
         String app = r.optString("app");
-        String seen = SwipeWatcher.currentApp(); // the phone knows the app better than the screenshot does
-        if (seen != null) app = seen;
-        if (isDating(app)) Prefs.get(this).edit().putString("last_app", app).apply();
+        String known = knownApp(this); // the phone knows the app better than the screenshot does
+        if (known != null) app = known;
+        else if (isDating(app)) Prefs.get(this).edit().putString("last_app", app).apply();
         boolean chat = "chat".equals(screen);
         boolean profile = "profile".equals(screen);
         String verdict = r.optString("type_verdict");

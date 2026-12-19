@@ -77,8 +77,11 @@ public final class ClaudeClient {
 
         String userText = "My type: " + (myType.isEmpty() ? "(not set)" : myType) + "\n"
                 + "About me: " + (aboutMe.isEmpty() ? "(not set)" : aboutMe) + "\n"
-                + "Message suggestions wanted on: Hinge" + (Prefs.get(ctx).getBoolean(Prefs.TINDER_MSGS, false) ? ", Tinder" : "")
-                + ". On other apps (Breeze never) leave suggestions empty, except rewrites of my own profile.\n"
+                + (OverlayService.knownApp(ctx) != null ? "I am in " + Prefs.nameOf(OverlayService.knownApp(ctx))
+                        + " right now (the phone says so), so set app to \"" + OverlayService.knownApp(ctx) + "\".\n" : "")
+                + "In a chat, always give message suggestions (not on Breeze). On profiles, suggestions are wanted on: Hinge"
+                + (Prefs.get(ctx).getBoolean(Prefs.TINDER_MSGS, false) ? ", Tinder" : "")
+                + ". Otherwise leave suggestions empty, except rewrites of my own profile.\n"
                 + (focus ? "I drew a RED BOX on the screenshot around the thing I want to react to (a photo, a prompt, "
                         + "an interest or a message). Give 3 message suggestions that react specifically to what is inside "
                         + "the red box, whatever app this is. Keep the rest of your answer short.\n" : "")
