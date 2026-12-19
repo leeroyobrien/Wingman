@@ -77,6 +77,21 @@ public class OverlayService extends Service {
         onBubbleTap();
     } };
 
+    /** Called when a chat (a screen with a message box) opens in a dating app: show message ideas. */
+    public static void onChatOpened() {
+        final OverlayService s = instance;
+        if (s == null) return;
+        s.main.removeCallbacks(s.chatScan);
+        s.main.postDelayed(s.chatScan, 1200);
+    }
+
+    private final Runnable chatScan = new Runnable() { @Override public void run() {
+        if (busy || aimView != null || Prefs.limitReached(OverlayService.this)) return;
+        profileIncomplete = false;
+        removePopup();
+        onBubbleTap();
+    } };
+
     /** Called when a like/pass was detected: that profile's tips are done. */
     public static void onRated() {
         lastPerson = "";
@@ -650,38 +665,51 @@ public class OverlayService extends Service {
     }
 
     private void showTips(JSONObject r) {
+        String screen = r.optString("screen");
+        String app = r.optString("app");
+        String seen = SwipeWatcher.currentApp(); // the phone knows the app better than the screenshot does
+        if (seen != null) app = seen;
+        if (isDating(app)) Prefs.get(this).edit().putString("last_app", app).apply();
+        boolean chat = "chat".equals(screen);
+        boolean profile = "profile".equals(screen);
         String verdict = r.optString("type_verdict");
+
         String title;
-        if ("off_type".equals(verdict)) title = "Not your type";
+        if (focusMode || chat) title = "\uD83D\uDCAC Message ideas";
+        else if ("my_profile".equals(screen)) title = "Your profile";
+        else if ("off_type".equals(verdict)) title = "Not your type";
         else if ("partial".equals(verdict)) title = "Partly your type";
         else if ("match".equals(verdict)) title = "Your type";
         else title = r.optString("headline", "Wingman");
-        if ("profile".equals(r.optString("screen")) && !r.optBoolean("profile_complete") && !focusMode) {
-            title += "  \u00B7  scroll verder";
-        }
+        if (profile && !r.optBoolean("profile_complete") && !focusMode) title += "  \u00B7  scroll verder";
         LinearLayout card = newCard(title);
 
-        String typeNote = r.optString("type_note");
-        if (!"unknown".equals(verdict) && !typeNote.isEmpty()) {
-            int c = "off_type".equals(verdict) ? Theme.FIB[0] : "partial".equals(verdict) ? Theme.FIB[3] : Color.parseColor("#5BD17A");
-            TextView tn = line(typeNote, c, false);
-            tn.setMaxLines(2);
-            tn.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            card.addView(tn);
+        // Profile pop-up: is she your type, and anything to watch out for.
+        if (profile && !focusMode) {
+            String typeNote = r.optString("type_note");
+            if (!"unknown".equals(verdict) && !typeNote.isEmpty()) {
+                int c = "off_type".equals(verdict) ? Theme.FIB[0] : "partial".equals(verdict) ? Theme.FIB[3] : Color.parseColor("#5BD17A");
+                card.addView(line(typeNote, c, false));
+            }
         }
         String flags = r.optString("red_flags");
         if (!flags.isEmpty()) card.addView(line("Watch out: " + flags, Theme.FIB[0], true));
-        if (r.optBoolean("desperate")) card.addView(line("Sounds desperate: " + r.optString("desperate_note"), Theme.FIB[0], true));
-        String next = r.optString("next_move");
-        if (!next.isEmpty()) card.addView(line("Next: " + next, Theme.FIB[4], false));
+
+        // Chat pop-up: how your last message comes across, and what to say next.
+        if (chat || focusMode) {
+            if (r.optBoolean("desperate")) card.addView(line("Sounds desperate: " + r.optString("desperate_note"), Theme.FIB[0], true));
+            String next = r.optString("next_move");
+            if (chat && !next.isEmpty()) card.addView(line("Next: " + next, Theme.FIB[4], false));
+        }
 
         JSONArray sug = r.optJSONArray("suggestions");
-        String app = r.optString("app");
-        if (isDating(app)) Prefs.get(this).edit().putString("last_app", app).apply();
-        boolean profileDone = !"profile".equals(r.optString("screen")) || r.optBoolean("profile_complete");
-        boolean wantMsgs = focusMode || "my_profile".equals(r.optString("screen")) || "hinge".equals(app) || "other".equals(app)
-                || ("tinder".equals(app) && Prefs.get(this).getBoolean(Prefs.TINDER_MSGS, false));
-        if (!focusMode && !profileDone) wantMsgs = false;
+        boolean wantMsgs;
+        if (focusMode) wantMsgs = true;                         // you pointed at something: always
+        else if ("my_profile".equals(screen)) wantMsgs = true;  // rewrites for your own profile
+        else if (chat) wantMsgs = !"breeze".equals(app);        // chats get messages, Breeze never
+        else if (profile) wantMsgs = r.optBoolean("profile_complete") && ("hinge".equals(app)
+                || ("tinder".equals(app) && Prefs.get(this).getBoolean(Prefs.TINDER_MSGS, false)));
+        else wantMsgs = false;
         if (wantMsgs && sug != null && sug.length() > 0) {
             for (int i = 0; i < Math.min(3, sug.length()); i++) {
                 final String s = sug.optString(i);
@@ -703,7 +731,6 @@ public class OverlayService extends Service {
                 card.addView(tv, lp);
             }
         }
-
 
         final String person = r.optString("person_summary");
         if ("profile".equals(r.optString("screen")) && !person.isEmpty() && !SwipeWatcher.isOn(this)) {

@@ -356,7 +356,7 @@ public class MainActivity extends Activity {
         limit = field(set, "Daily limit in minutes (0 = no limit)", "45", String.valueOf(Prefs.limitMinutes(this)), false);
         limit.setInputType(InputType.TYPE_CLASS_NUMBER);
         final android.widget.Switch tinderMsgs = new android.widget.Switch(this);
-        tinderMsgs.setText("Message suggestions on Tinder");
+        tinderMsgs.setText("Opener ideas on Tinder profiles (chats always get them)");
         tinderMsgs.setTextColor(Theme.TEXT);
         tinderMsgs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tinderMsgs.setPadding(0, dp(16), 0, 0);

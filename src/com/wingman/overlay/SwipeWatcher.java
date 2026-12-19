@@ -48,6 +48,10 @@ public class SwipeWatcher extends AccessibilityService {
         int type = e.getEventType();
         if (e.getPackageName() != null) { lastPkg = e.getPackageName().toString(); lastPkgAt = System.currentTimeMillis(); }
         if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) { OverlayService.onScrolled(); return; }
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            checkChat();
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        }
         final String label = describe(e);
         final String app = String.valueOf(e.getPackageName());
         boolean click = type == AccessibilityEvent.TYPE_VIEW_CLICKED;
@@ -73,6 +77,29 @@ public class SwipeWatcher extends AccessibilityService {
             handler.removeCallbacksAndMessages(null);
             handler.postDelayed(new Runnable() { @Override public void run() { record(liked, app, false); } }, 700);
         }
+    }
+
+    private boolean inChat;
+    private long lastChatCheck;
+
+    /** A chat has a message box; profiles don't. Noticing the box appear opens the message pop-up. */
+    private void checkChat() {
+        long now = System.currentTimeMillis();
+        if (now - lastChatCheck < 1500) return;
+        lastChatCheck = now;
+        AccessibilityNodeInfo root;
+        try { root = getRootInActiveWindow(); } catch (Exception e) { return; }
+        if (root == null || Prefs.appFor(String.valueOf(root.getPackageName())) == null) { inChat = false; return; }
+        boolean chat = hasEditable(root, 0);
+        if (chat && !inChat) { debug("chat opened"); OverlayService.onChatOpened(); }
+        inChat = chat;
+    }
+
+    private static boolean hasEditable(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 25) return false;
+        if (n.isEditable() && n.isVisibleToUser()) return true;
+        for (int i = 0; i < n.getChildCount(); i++) if (hasEditable(n.getChild(i), depth + 1)) return true;
+        return false;
     }
 
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
