@@ -27,9 +27,16 @@ public class SwipeWatcher extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
-        if (e.getEventType() != AccessibilityEvent.TYPE_VIEW_CLICKED) return;
+        int type = e.getEventType();
         String label = describe(e);
-        debug(e.getPackageName() + ": " + (label.isEmpty() ? "(no label)" : label));
+        if (type != AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            // Swipes aren't clicks. Look for the LIKE / NOPE stamp the app shows while a card flies away.
+            if (label.isEmpty() || label.length() > 40) return;
+            if (!(matches(label, LIKE) || matches(label, PASS))) return;
+            debug(e.getPackageName() + " [" + AccessibilityEvent.eventTypeToString(type) + "]: " + label);
+        } else {
+            debug(e.getPackageName() + ": " + (label.isEmpty() ? "(no label)" : label));
+        }
         if (label.isEmpty()) return;
         Boolean liked = null;
         if (matches(label, PASS)) liked = false;
