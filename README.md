@@ -15,3 +15,7 @@ After that the app checks this repo for new releases and offers to update itself
 `./build.sh` (needs `aapt`, `apksigner`, `zipalign`, `dalvik-exchange` and a JDK). Pushing to `main` with a higher
 `versionCode` in `AndroidManifest.xml` makes GitHub Actions build, sign and publish a new release
 (needs the `KEYSTORE_B64` secret).
+
+## Updating
+Open Wingman: it checks this repo's latest release and offers new versions itself.
+You can also tap Settings > Check for updates.
