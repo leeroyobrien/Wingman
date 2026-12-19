@@ -35,7 +35,7 @@ public final class Updater {
     public static JSONObject latest(Context c) throws Exception {
         HttpURLConnection h = open(c, "https://api.github.com/repos/" + REPO + "/releases/latest", "application/vnd.github+json");
         int code = h.getResponseCode();
-        if (code == 404) return null;
+        if (code == 404) throw new Exception("No releases found at github.com/" + REPO);
         if (code == 401 || code == 403) throw new Exception("GitHub said no access (" + code + "). Check the token in settings.");
         if (code >= 400) throw new Exception("GitHub error " + code);
         JSONObject r = new JSONObject(readAll(h.getInputStream()));
