@@ -65,7 +65,9 @@ public class OverlayService extends Service {
 
     private TextView bubble;
     private WindowManager.LayoutParams bubbleLp;
-    private View popup;
+    private View popup, minimized;
+    private WindowManager.LayoutParams popupLp;
+    private GradientDrawable bubbleRing;
     private boolean busy;
     private boolean warned, halfShown;
     private long lastTick;
@@ -172,7 +174,7 @@ public class OverlayService extends Service {
 
     private void timeUp() {
         main.removeCallbacks(ticker);
-        LinearLayout card = newCard();
+        LinearLayout card = newCard("Wingman");
         card.addView(line("\u270B That's enough for today!", Theme.FIB[0], true));
         card.addView(line("You've been on the dating apps for " + Prefs.limitMinutes(this) + " minutes. "
                 + "Wait until tomorrow; nobody falls for someone who's online all day anyway.", Theme.TEXT, false));
@@ -270,6 +272,7 @@ public class OverlayService extends Service {
         bg.setShape(GradientDrawable.OVAL);
         bg.setColor(Theme.BG);
         bg.setStroke(dp(2), Theme.FIB[0]);
+        bubbleRing = bg;
         android.graphics.drawable.Drawable face = getResources().getDrawable(R.drawable.mascot, null);
         android.graphics.drawable.LayerDrawable layers =
                 new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{bg, face});
@@ -314,7 +317,8 @@ public class OverlayService extends Service {
     private void onBubbleTap() {
         if (Prefs.limitReached(this)) { timeUp(); return; }
         if (busy) { toast("Still thinking..."); return; }
-        if (popup != null) { removePopup(); return; } // tap again to close
+        if (popup != null) { minimizePopup(); return; } // tap while open: tuck the tips away
+        if (minimized != null) { restorePopup(); return; } // tap while tucked away: bring them back
         busy = true;
         bubble.setVisibility(View.INVISIBLE);
         grab(new BitmapCallback() { @Override public void onBitmap(final Bitmap bmp) {
@@ -353,59 +357,93 @@ public class OverlayService extends Service {
             try { wm.removeView(popup); } catch (Exception ignored) {}
             popup = null;
         }
+        minimized = null;
+        setBadge(false);
     }
 
-    private LinearLayout newCard() {
-        removePopup();
+    /** Hides the card but keeps it; tapping the bubble brings it back. */
+    private void minimizePopup() {
+        if (popup == null) return;
+        try { wm.removeView(popup); } catch (Exception ignored) {}
+        minimized = popup;
+        popup = null;
+        setBadge(true);
+    }
+
+    private void restorePopup() {
+        if (minimized == null || popupLp == null) return;
+        popup = minimized;
+        minimized = null;
+        setBadge(false);
+        wm.addView(popup, popupLp);
+    }
+
+    /** A small accent ring on the bubble while tips are minimised. */
+    private void setBadge(boolean on) {
+        if (bubbleRing != null) bubbleRing.setStroke(dp(on ? 4 : 2), on ? Theme.FIB[4] : Theme.FIB[0]);
+    }
+
+    private TextView headButton(String s, View.OnClickListener l) {
+        TextView b = new TextView(this);
+        b.setText(s);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        b.setTextColor(Theme.MUTED);
+        b.setGravity(Gravity.CENTER);
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    /** Card with a slim header: mascot + short title, then rescan, minimise and close. */
+    private LinearLayout newCard(String title) {
+        if (popup != null) { try { wm.removeView(popup); } catch (Exception ignored) {} popup = null; }
+        minimized = null;
+        setBadge(false);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(14);
-        card.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Theme.CARD);
-        bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(2), Theme.FIB[0]);
-        card.setBackground(bg);
-        card.setElevation(dp(8));
+        card.setPadding(dp(14), dp(8), dp(8), dp(12));
 
         LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        TextView t = new TextView(this);
-        t.setText(" Wingman");
+        head.setGravity(Gravity.CENTER_VERTICAL);
         android.graphics.drawable.Drawable m = getResources().getDrawable(R.drawable.mascot, null);
-        m.setBounds(0, 0, dp(28), dp(28));
-        t.setCompoundDrawables(m, null, null, null);
-        t.setCompoundDrawablePadding(dp(6));
-        t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setImageDrawable(m);
+        head.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.setTextColor(Theme.TEXT);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(8), 0, dp(4), 0);
         head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView x = new TextView(this);
-        x.setText("\u2715");
-        x.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        x.setTextColor(Theme.MUTED);
-        x.setPadding(dp(12), 0, dp(4), 0);
-        x.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { removePopup(); } });
-        head.addView(x);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        head.addView(headButton("\u21BB", new View.OnClickListener() { @Override public void onClick(View v) {
+            removePopup(); onBubbleTap(); } }), blp);
+        head.addView(headButton("\u2013", new View.OnClickListener() { @Override public void onClick(View v) {
+            minimizePopup(); } }), blp);
+        head.addView(headButton("\u2715", new View.OnClickListener() { @Override public void onClick(View v) {
+            removePopup(); } }), blp);
         card.addView(head);
         return card;
     }
 
     private void showCard(LinearLayout card) {
         ScrollView sv = new ScrollView(this);
+        sv.setBackground(Theme.round(Theme.CARD, dp(20), Theme.FIELD, dp(1)));
+        sv.setElevation(dp(10));
         sv.addView(card);
-        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.5);
-        sv.measure(View.MeasureSpec.makeMeasureSpec(getResources().getDisplayMetrics().widthPixels - dp(24), View.MeasureSpec.EXACTLY),
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        int width = m.widthPixels - dp(24);
+        sv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int h = Math.min(maxH, sv.getMeasuredHeight());
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, h, overlayType(),
+        int h = Math.min((int) (m.heightPixels * 0.38), sv.getMeasuredHeight());
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(width, h, overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP;
-        lp.y = dp(40);
-        lp.horizontalMargin = 0.03f;
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.y = dp(84); // above the dating app's bottom bar
         popup = sv;
+        popupLp = lp;
         wm.addView(sv, lp);
     }
 
@@ -413,76 +451,86 @@ public class OverlayService extends Service {
         TextView tv = new TextView(this);
         tv.setText(s);
         tv.setTextColor(color);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setLineSpacing(0, 1.1f);
         if (bold) tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(0, dp(6), 0, 0);
+        tv.setPadding(dp(2), dp(6), dp(6), 0);
         return tv;
     }
 
     private void showMessage(String msg) {
-        LinearLayout card = newCard();
+        LinearLayout card = newCard("Wingman");
         card.addView(line(msg, Theme.TEXT, false));
         showCard(card);
     }
 
     private void showTips(JSONObject r) {
-        LinearLayout card = newCard();
-        String headline = r.optString("headline");
-        if (!headline.isEmpty()) card.addView(line(headline, Theme.TEXT, false));
-
         String verdict = r.optString("type_verdict");
+        String title;
+        if ("off_type".equals(verdict)) title = "Not your type";
+        else if ("partial".equals(verdict)) title = "Partly your type";
+        else if ("match".equals(verdict)) title = "Your type";
+        else title = r.optString("headline", "Wingman");
+        LinearLayout card = newCard(title);
+
         String typeNote = r.optString("type_note");
-        if ("off_type".equals(verdict)) {
-            card.addView(line("\u26A0\uFE0F Not your type: " + typeNote, Theme.FIB[0], true));
-        } else if ("partial".equals(verdict)) {
-            card.addView(line("\uD83E\uDD14 Partly your type: " + typeNote, Theme.FIB[3], false));
-        } else if ("match".equals(verdict)) {
-            card.addView(line("\u2705 Your type: " + typeNote, Color.parseColor("#5BD17A"), false));
+        if (!"unknown".equals(verdict) && !typeNote.isEmpty()) {
+            int c = "off_type".equals(verdict) ? Theme.FIB[0] : "partial".equals(verdict) ? Theme.FIB[3] : Color.parseColor("#5BD17A");
+            TextView tn = line(typeNote, c, false);
+            tn.setMaxLines(2);
+            tn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            card.addView(tn);
         }
-
         String flags = r.optString("red_flags");
-        if (!flags.isEmpty()) {
-            card.addView(line("\uD83D\uDEA8 Watch out: " + flags, Theme.FIB[0], true));
-        }
-
-        if (r.optBoolean("desperate")) {
-            card.addView(line("\uD83D\uDEA9 Careful, this reads a bit desperate: " + r.optString("desperate_note"),
-                    Theme.FIB[0], true));
-        }
-
+        if (!flags.isEmpty()) card.addView(line("Watch out: " + flags, Theme.FIB[0], true));
+        if (r.optBoolean("desperate")) card.addView(line("Sounds desperate: " + r.optString("desperate_note"), Theme.FIB[0], true));
         String next = r.optString("next_move");
-        if (!next.isEmpty()) card.addView(line("\uD83C\uDFAF Next move: " + next, Theme.FIB[4], true));
+        if (!next.isEmpty()) card.addView(line("Next: " + next, Theme.FIB[4], false));
 
         JSONArray sug = r.optJSONArray("suggestions");
         if (sug != null && sug.length() > 0) {
-            boolean mine = "my_profile".equals(r.optString("screen"));
-            card.addView(line(mine ? "\u270F\uFE0F Better profile text (tap to copy, then paste it in yourself):"
-                    : "\uD83D\uDCAC Try saying (tap to copy):", Theme.TEXT, true));
-            for (int i = 0; i < sug.length(); i++) {
+            for (int i = 0; i < Math.min(3, sug.length()); i++) {
                 final String s = sug.optString(i);
-                TextView tv = line("\u2022 " + s, Theme.FIB[5], false);
+                TextView tv = new TextView(this);
+                tv.setText(s);
+                tv.setTextColor(Theme.TEXT);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+                tv.setBackground(Theme.round(Theme.FIELD, dp(14), 0, 0));
                 tv.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
                     ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                     cm.setPrimaryClip(ClipData.newPlainText("wingman", s));
                     toast("Copied. Paste it and send it yourself.");
+                    minimizePopup();
                 } });
-                card.addView(tv);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.setMargins(0, dp(8), dp(6), 0);
+                card.addView(tv, lp);
             }
         }
 
         String tip = r.optString("tip");
-        if (!tip.isEmpty()) card.addView(line(("my_profile".equals(r.optString("screen")) ? "\uD83D\uDCF8 " : "\uD83D\uDCA1 ") + tip, Theme.MUTED, false));
+        if (!tip.isEmpty()) {
+            TextView tt = line(tip, Theme.MUTED, false);
+            tt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            card.addView(tt);
+        }
 
         final String person = r.optString("person_summary");
         if ("profile".equals(r.optString("screen")) && !person.isEmpty()) {
-            card.addView(line("Would you swipe right? (teaches me your type)", Theme.MUTED, false));
             LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setPadding(0, dp(6), 0, 0);
-            row.addView(swipeButton("\uD83D\uDC4D Yes", true, person),
-                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            row.addView(swipeButton("\uD83D\uDC4E No", false, person),
-                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(2), dp(10), dp(6), 0);
+            TextView q = new TextView(this);
+            q.setText("Would you swipe right?");
+            q.setTextColor(Theme.MUTED);
+            q.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            row.addView(q, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(dp(52), dp(36));
+            sl.leftMargin = dp(6);
+            row.addView(swipeButton("\uD83D\uDC4D", true, person), sl);
+            row.addView(swipeButton("\uD83D\uDC4E", false, person), sl);
             card.addView(row);
         }
         showCard(card);
@@ -493,12 +541,7 @@ public class OverlayService extends Service {
         b.setText(label);
         b.setGravity(Gravity.CENTER);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        b.setTextColor(Theme.TEXT);
-        b.setPadding(dp(8), dp(10), dp(8), dp(10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(12));
-        bg.setColor(Theme.FIELD);
-        b.setBackground(bg);
+        b.setBackground(Theme.round(Theme.FIELD, dp(18), 0, 0));
         b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             TipLog.addSwipe(OverlayService.this, liked, person);
             int n = TipLog.swipeCount(OverlayService.this);
