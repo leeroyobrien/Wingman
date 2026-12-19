@@ -22,6 +22,16 @@ public final class ClaudeClient {
     private ClaudeClient() {}
 
     public static JSONObject analyze(Context ctx, Bitmap shot) throws Exception {
+        return analyze(ctx, shot, false);
+    }
+
+    /** focus = the user drew a red box around the thing they want to react to. */
+    public static JSONObject analyze(Context ctx, Bitmap shot, boolean focus) throws Exception {
+        return analyze(ctx, shot, focus, "");
+    }
+
+    /** notes = what was already seen of the profile currently open (earlier screenshots), or "". */
+    public static JSONObject analyze(Context ctx, Bitmap shot, boolean focus, String notes) throws Exception {
         String key = Prefs.str(ctx, Prefs.API_KEY);
         if (key.isEmpty()) throw new Exception("No API key set. Open the Wingman app and add it.");
 
@@ -69,13 +79,21 @@ public final class ClaudeClient {
                 + "About me: " + (aboutMe.isEmpty() ? "(not set)" : aboutMe) + "\n"
                 + "Message suggestions wanted on: Hinge" + (Prefs.get(ctx).getBoolean(Prefs.TINDER_MSGS, false) ? ", Tinder" : "")
                 + ". On other apps (Breeze never) leave suggestions empty, except rewrites of my own profile.\n"
+                + (focus ? "I drew a RED BOX on the screenshot around the thing I want to react to (a photo, a prompt, "
+                        + "an interest or a message). Give 3 message suggestions that react specifically to what is inside "
+                        + "the red box, whatever app this is. Keep the rest of your answer short.\n" : "")
+                + (notes.isEmpty() ? "" : "Earlier screenshots of the profile I'm looking at showed:\n" + notes + "\n"
+                        + "If this screen is the same person, merge everything into person_summary and judge type on all of it.\n")
+                + "On someone's profile, only give message suggestions once profile_complete is true, meaning the "
+                + "photos plus the bio/prompts/interests have been seen across the screenshots (or the profile clearly has "
+                + "nothing more). Until then leave suggestions empty.\n"
                 + "What should I know about this screen?";
 
         JSONObject schema = new JSONObject()
                 .put("type", "object")
                 .put("additionalProperties", false)
                 .put("required", new JSONArray().put("app").put("screen").put("headline").put("suggestions")
-                        .put("person_summary").put("type_verdict").put("type_note").put("desperate").put("desperate_note").put("next_move").put("red_flags").put("tip"))
+                        .put("person_summary").put("same_person").put("profile_complete").put("type_verdict").put("type_note").put("desperate").put("desperate_note").put("next_move").put("red_flags").put("tip"))
                 .put("properties", new JSONObject()
                         .put("app", new JSONObject().put("type", "string")
                                 .put("enum", new JSONArray().put("tinder").put("hinge").put("breeze").put("other")))
@@ -90,6 +108,10 @@ public final class ClaudeClient {
                                 .put("description", "On a profile: a neutral, factual description of what is visible "
                                         + "about the person (age if shown, look, build, style, photos, interests, job, "
                                         + "lifestyle, what they are looking for, vibe of the bio). In English. Empty if not a profile."))
+                        .put("same_person", new JSONObject().put("type", "boolean")
+                                .put("description", "True if this is the same person as in the earlier screenshots"))
+                        .put("profile_complete", new JSONObject().put("type", "boolean")
+                                .put("description", "True once the whole profile (photos and text) has been seen"))
                         .put("type_verdict", new JSONObject().put("type", "string")
                                 .put("enum", new JSONArray().put("match").put("partial").put("off_type").put("unknown")))
                         .put("type_note", new JSONObject().put("type", "string"))

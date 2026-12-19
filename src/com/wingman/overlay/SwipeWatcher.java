@@ -28,6 +28,7 @@ public class SwipeWatcher extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
         int type = e.getEventType();
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) { OverlayService.onScrolled(); return; }
         final String label = describe(e);
         final String app = String.valueOf(e.getPackageName());
         boolean click = type == AccessibilityEvent.TYPE_VIEW_CLICKED;

@@ -60,9 +60,28 @@ public class OverlayService extends Service {
         return System.currentTimeMillis() - lastPersonAt < 600000L ? lastPerson : "";
     }
 
+    private static volatile String profileNotes = "";
+    private static volatile boolean profileIncomplete;
+
+    /** You scrolled in the dating app: if this profile isn't fully seen yet, look again once you stop. */
+    public static void onScrolled() {
+        final OverlayService s = instance;
+        if (s == null || !profileIncomplete) return;
+        s.main.removeCallbacks(s.autoRescan);
+        s.main.postDelayed(s.autoRescan, 1500);
+    }
+
+    private final Runnable autoRescan = new Runnable() { @Override public void run() {
+        if (busy || aimView != null || Prefs.limitReached(OverlayService.this) || !profileIncomplete) return;
+        removePopup();
+        onBubbleTap();
+    } };
+
     /** Called when a like/pass was detected: that profile's tips are done. */
     public static void onRated() {
         lastPerson = "";
+        profileNotes = "";
+        profileIncomplete = false;
         final OverlayService s = instance;
         if (s != null) s.main.post(new Runnable() { @Override public void run() {
             s.removePopup();
@@ -82,7 +101,10 @@ public class OverlayService extends Service {
     private VirtualDisplay display;
     private ImageReader reader;
     private Image latest; // only touched on bg thread
-    private int capW, capH;
+    private int capW, capH, scrW, scrH;
+    private boolean focusMode; // true while the next answer is for a box the user drew
+    private final Runnable longPress = new Runnable() { @Override public void run() { startAim(); } };
+    private boolean longPressed;
 
     private TextView bubble;
     private WindowManager.LayoutParams bubbleLp;
@@ -224,6 +246,7 @@ public class OverlayService extends Service {
         DisplayManager dmgr = (DisplayManager) getSystemService(DISPLAY_SERVICE);
         dmgr.getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(dm);
         int w = dm.widthPixels, h = dm.heightPixels;
+        scrW = w; scrH = h;
         int dpi = getResources().getDisplayMetrics().densityDpi;
         float scale = Math.min(1f, 720f / Math.min(w, h)); // keep uploads small and fast
         capW = Math.round(w * scale) & ~1;
@@ -316,18 +339,20 @@ public class OverlayService extends Service {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         startX = bubbleLp.x; startY = bubbleLp.y;
-                        downX = e.getRawX(); downY = e.getRawY(); moved = false;
+                        downX = e.getRawX(); downY = e.getRawY(); moved = false; longPressed = false;
+                        main.postDelayed(longPress, 550);
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         int dx = (int) (e.getRawX() - downX), dy = (int) (e.getRawY() - downY);
-                        if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) moved = true;
+                        if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) { moved = true; main.removeCallbacks(longPress); }
                         if (moved) {
                             bubbleLp.x = startX + dx; bubbleLp.y = startY + dy;
                             wm.updateViewLayout(bubble, bubbleLp);
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (!moved) onBubbleTap();
+                        main.removeCallbacks(longPress);
+                        if (!moved && !longPressed) onBubbleTap();
                         return true;
                 }
                 return false;
@@ -336,11 +361,87 @@ public class OverlayService extends Service {
         wm.addView(bubble, bubbleLp);
     }
 
+    // ---------- aim: draw a box around what you want to react to ----------
+
+    private View aimView;
+
+    private void startAim() {
+        longPressed = true;
+        if (busy || Prefs.limitReached(this)) return;
+        removePopup();
+        final AimView v = new AimView(this);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        aimView = v;
+        wm.addView(v, lp);
+        toast("Teken een kader rond waarop je wil reageren");
+    }
+
+    private void endAim(final android.graphics.RectF box) {
+        if (aimView != null) { try { wm.removeView(aimView); } catch (Exception ignored) {} aimView = null; }
+        if (box == null || box.width() < dp(24) || box.height() < dp(24)) return; // just a tap: cancel
+        focusBox = box;
+        main.postDelayed(new Runnable() { @Override public void run() { onBubbleTap(); } }, 150);
+    }
+
+    private android.graphics.RectF focusBox;
+
+    /** Full-screen see-through layer where you drag a rectangle. */
+    private class AimView extends View {
+        private final android.graphics.Paint stroke = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint shade = new android.graphics.Paint();
+        private float x0, y0, x1, y1;
+        private boolean drawing;
+
+        AimView(android.content.Context c) {
+            super(c);
+            stroke.setStyle(android.graphics.Paint.Style.STROKE);
+            stroke.setStrokeWidth(dp(3));
+            stroke.setColor(Theme.FIB[0]);
+            shade.setColor(0x55000000);
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            c.drawRect(0, 0, getWidth(), getHeight(), shade);
+            if (drawing) c.drawRect(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1), stroke);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: x0 = x1 = e.getRawX(); y0 = y1 = e.getRawY(); drawing = true; invalidate(); return true;
+                case MotionEvent.ACTION_MOVE: x1 = e.getRawX(); y1 = e.getRawY(); invalidate(); return true;
+                case MotionEvent.ACTION_UP:
+                    endAim(new android.graphics.RectF(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)));
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    /** Draws the user's box onto the screenshot so Claude sees what they pointed at. */
+    private Bitmap markBox(Bitmap shot, android.graphics.RectF box) {
+        Bitmap b = shot.copy(Bitmap.Config.ARGB_8888, true);
+        float sx = (float) b.getWidth() / scrW, sy = (float) b.getHeight() / scrH;
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setStyle(android.graphics.Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(3, b.getWidth() / 120f));
+        p.setColor(Color.RED);
+        new android.graphics.Canvas(b).drawRect(box.left * sx, box.top * sy, box.right * sx, box.bottom * sy, p);
+        return b;
+    }
+
     private void onBubbleTap() {
         if (Prefs.limitReached(this)) { timeUp(); return; }
         if (busy) { toast("Still thinking..."); return; }
-        if (popup != null) { minimizePopup(); return; } // tap while open: tuck the tips away
-        if (minimized != null) { restorePopup(); return; } // tap while tucked away: bring them back
+        final android.graphics.RectF box = focusBox;
+        focusBox = null;
+        if (box == null) {
+            if (popup != null) { minimizePopup(); return; } // tap while open: tuck the tips away
+            if (minimized != null) { restorePopup(); return; } // tap while tucked away: bring them back
+        }
         busy = true;
         bubble.setVisibility(View.INVISIBLE);
         grab(new BitmapCallback() { @Override public void onBitmap(final Bitmap bmp) {
@@ -357,10 +458,11 @@ public class OverlayService extends Service {
                 return;
             }
             bubble.setAlpha(0.45f); // dimmed while thinking
-            showMessage("Hmm, let me have a look...");
+            showMessage(box != null ? "Even kijken wat ik daarop kan zeggen..." : "Hmm, let me have a look...");
+            final Bitmap toSend = box != null ? markBox(bmp, box) : bmp;
             new Thread(new Runnable() { @Override public void run() {
                 JSONObject res = null; String err = null;
-                try { res = ClaudeClient.analyze(OverlayService.this, bmp); } catch (Exception e) { err = e.getMessage(); }
+                try { res = ClaudeClient.analyze(OverlayService.this, toSend, box != null, profileNotes); } catch (Exception e) { err = e.getMessage(); }
                 final JSONObject fres = res; final String ferr = err;
                 main.post(new Runnable() { @Override public void run() {
                     busy = false;
@@ -369,8 +471,15 @@ public class OverlayService extends Service {
                         if ("profile".equals(fres.optString("screen"))) {
                             lastPerson = fres.optString("person_summary");
                             lastPersonAt = System.currentTimeMillis();
+                            profileNotes = lastPerson; // merged by Claude when it's the same person
+                            profileIncomplete = !fres.optBoolean("profile_complete");
+                        } else {
+                            profileNotes = "";
+                            profileIncomplete = false;
                         }
+                        focusMode = box != null;
                         showTips(fres); logTips(fres);
+                        focusMode = false;
                     }
                     else showMessage("Oops: " + ferr);
                 } });
@@ -516,6 +625,9 @@ public class OverlayService extends Service {
         else if ("partial".equals(verdict)) title = "Partly your type";
         else if ("match".equals(verdict)) title = "Your type";
         else title = r.optString("headline", "Wingman");
+        if ("profile".equals(r.optString("screen")) && !r.optBoolean("profile_complete") && !focusMode) {
+            title += "  \u00B7  scroll verder";
+        }
         LinearLayout card = newCard(title);
 
         String typeNote = r.optString("type_note");
@@ -534,8 +646,10 @@ public class OverlayService extends Service {
 
         JSONArray sug = r.optJSONArray("suggestions");
         String app = r.optString("app");
-        boolean wantMsgs = "my_profile".equals(r.optString("screen")) || "hinge".equals(app) || "other".equals(app)
+        boolean profileDone = !"profile".equals(r.optString("screen")) || r.optBoolean("profile_complete");
+        boolean wantMsgs = focusMode || "my_profile".equals(r.optString("screen")) || "hinge".equals(app) || "other".equals(app)
                 || ("tinder".equals(app) && Prefs.get(this).getBoolean(Prefs.TINDER_MSGS, false));
+        if (!focusMode && !profileDone) wantMsgs = false;
         if (wantMsgs && sug != null && sug.length() > 0) {
             for (int i = 0; i < Math.min(3, sug.length()); i++) {
                 final String s = sug.optString(i);
