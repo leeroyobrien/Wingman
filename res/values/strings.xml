@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Wingman</string>
+    <string name="watcher_desc">Lets Wingman notice when you tap Like or Pass in Tinder, Hinge or Breeze, so it can learn your type. It only reads those taps and the visible profile text; it never taps or swipes for you.</string>
 </resources>

@@ -51,6 +51,27 @@ public class OverlayService extends Service {
     private static final String CHANNEL = "wingman";
     /** True while the bubble is up, so the main screen can launch dating apps straight away. */
     public static volatile boolean running;
+    private static volatile String lastPerson = "";
+    private static volatile long lastPersonAt;
+    private static volatile OverlayService instance;
+
+    /** Description of the profile scanned in the last 10 minutes, or "". */
+    public static String recentPerson() {
+        return System.currentTimeMillis() - lastPersonAt < 600000L ? lastPerson : "";
+    }
+
+    /** Called when a like/pass was detected: that profile's tips are done. */
+    public static void onRated() {
+        lastPerson = "";
+        final OverlayService s = instance;
+        if (s != null) s.main.post(new Runnable() { @Override public void run() {
+            s.removePopup();
+            // the next profile is loading: check it automatically, no tap needed
+            s.main.postDelayed(new Runnable() { @Override public void run() {
+                if (instance == s && !s.busy && s.popup == null && !Prefs.limitReached(s)) s.onBubbleTap();
+            } }, 1800);
+        } });
+    }
 
     private WindowManager wm;
     private Handler main;
@@ -82,6 +103,7 @@ public class OverlayService extends Service {
     public void onCreate() {
         super.onCreate();
         CrashLog.install(this);
+        instance = this;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         main = new Handler(Looper.getMainLooper());
         bgThread = new HandlerThread("wingman-capture");
@@ -343,7 +365,13 @@ public class OverlayService extends Service {
                 main.post(new Runnable() { @Override public void run() {
                     busy = false;
                     if (bubble != null) bubble.setAlpha(1f);
-                    if (fres != null) { showTips(fres); logTips(fres); }
+                    if (fres != null) {
+                        if ("profile".equals(fres.optString("screen"))) {
+                            lastPerson = fres.optString("person_summary");
+                            lastPersonAt = System.currentTimeMillis();
+                        }
+                        showTips(fres); logTips(fres);
+                    }
                     else showMessage("Oops: " + ferr);
                 } });
             } }).start();
@@ -424,6 +452,23 @@ public class OverlayService extends Service {
             minimizePopup(); } }), blp);
         head.addView(headButton("\u2715", new View.OnClickListener() { @Override public void onClick(View v) {
             removePopup(); } }), blp);
+        head.setOnTouchListener(new View.OnTouchListener() {
+            float downY; int startY;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                if (popup == null || popupLp == null) return false;
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { downY = e.getRawY(); startY = popupLp.y; return true; }
+                if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    popupLp.y = Math.max(0, startY + (int) (e.getRawY() - downY));
+                    wm.updateViewLayout(popup, popupLp);
+                    return true;
+                }
+                if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    Prefs.get(OverlayService.this).edit().putInt("popup_y", popupLp.y).apply();
+                    return true;
+                }
+                return false;
+            }
+        });
         card.addView(head);
         return card;
     }
@@ -440,8 +485,8 @@ public class OverlayService extends Service {
         int h = Math.min((int) (m.heightPixels * 0.38), sv.getMeasuredHeight());
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(width, h, overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        lp.y = dp(84); // above the dating app's bottom bar
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.y = Prefs.get(this).getInt("popup_y", dp(36)); // top by default, so Like/Pass stay free; drag the header to move
         popup = sv;
         popupLp = lp;
         wm.addView(sv, lp);
@@ -510,23 +555,12 @@ public class OverlayService extends Service {
             }
         }
 
-        String tip = r.optString("tip");
-        if (!tip.isEmpty()) {
-            TextView tt = line(tip, Theme.MUTED, false);
-            tt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            card.addView(tt);
-        }
 
         final String person = r.optString("person_summary");
-        if ("profile".equals(r.optString("screen")) && !person.isEmpty()) {
+        if ("profile".equals(r.optString("screen")) && !person.isEmpty() && !SwipeWatcher.isOn(this)) {
             LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
             row.setPadding(dp(2), dp(10), dp(6), 0);
-            TextView q = new TextView(this);
-            q.setText("Would you swipe right?");
-            q.setTextColor(Theme.MUTED);
-            q.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            row.addView(q, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(dp(52), dp(36));
             sl.leftMargin = dp(6);
             row.addView(swipeButton("\uD83D\uDC4D", true, person), sl);
@@ -575,6 +609,7 @@ public class OverlayService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        instance = null;
         main.removeCallbacksAndMessages(null);
         removePopup();
         if (bubble != null) { try { wm.removeView(bubble); } catch (Exception ignored) {} bubble = null; }

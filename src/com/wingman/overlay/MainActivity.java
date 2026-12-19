@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
     private android.widget.FrameLayout pages;
     private final View[] pageViews = new View[3];
     private final TextView[] tabViews = new TextView[3];
-    private Button bubbleBtn;
+    private Button bubbleBtn, watcherBtn;
     private TextView statChecks, statLiked, statMinutes;
 
     private void showPage(int idx) {
@@ -184,6 +184,7 @@ public class MainActivity extends Activity {
                 startService(new Intent(MainActivity.this, OverlayService.class).setAction(OverlayService.ACTION_STOP));
                 OverlayService.running = false;
                 refreshBubbleButton();
+        watcherBtn.setVisibility(SwipeWatcher.isOn(MainActivity.this) ? View.GONE : View.VISIBLE);
             } else {
                 startBubble();
             }
@@ -197,8 +198,29 @@ public class MainActivity extends Activity {
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         status.setPadding(0, dp(12), 0, 0);
         status.setGravity(Gravity.CENTER_HORIZONTAL);
-        status.setText("Tip: when Android asks what to share, choose \"Entire screen\".");
+        status.setText("");
         c.addView(status);
+
+        watcherBtn = button("Turn on automatic mode", Theme.FIB[2], false);
+        watcherBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Automatic mode")
+                    .setMessage("Wingman then notices when you tap Like or Pass and checks the next profile by itself, "
+                            + "so you don't have to tap the paperclip each time.\n\n"
+                            + "On the next screen: Installed apps (or Downloaded apps) > Wingman like detector > turn it on.\n\n"
+                            + "If Android says it's a restricted setting: go to Settings > Apps > Wingman, tap \u22EE (top right) > "
+                            + "Allow restricted settings, then try again.")
+                    .setPositiveButton("Open settings", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        }
+                    })
+                    .setNegativeButton("Not now", null)
+                    .show();
+        } });
+        LinearLayout.LayoutParams wlp = fullLp();
+        wlp.topMargin = dp(10);
+        c.addView(watcherBtn, wlp);
         return c;
     }
 
@@ -525,6 +547,7 @@ public class MainActivity extends Activity {
         int lim = Prefs.limitMinutes(this);
         statMinutes.setText((Prefs.usedToday(this) / 60000L) + (lim > 0 ? "/" + lim : ""));
         refreshBubbleButton();
+        watcherBtn.setVisibility(SwipeWatcher.isOn(this) ? View.GONE : View.VISIBLE);
     }
 
     private EditText field(LinearLayout parent, String label, String hint, String value, boolean multi) {
