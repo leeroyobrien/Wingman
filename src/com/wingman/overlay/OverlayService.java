@@ -533,7 +533,10 @@ public class OverlayService extends Service {
         if (!next.isEmpty()) card.addView(line("Next: " + next, Theme.FIB[4], false));
 
         JSONArray sug = r.optJSONArray("suggestions");
-        if (sug != null && sug.length() > 0) {
+        String app = r.optString("app");
+        boolean wantMsgs = "my_profile".equals(r.optString("screen")) || "hinge".equals(app) || "other".equals(app)
+                || ("tinder".equals(app) && Prefs.get(this).getBoolean(Prefs.TINDER_MSGS, false));
+        if (wantMsgs && sug != null && sug.length() > 0) {
             for (int i = 0; i < Math.min(3, sug.length()); i++) {
                 final String s = sug.optString(i);
                 TextView tv = new TextView(this);

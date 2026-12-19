@@ -10,6 +10,8 @@ public final class Prefs {
     public static final String ABOUT_ME = "about_me";
     public static final String LANGUAGE = "language";
     public static final String LIMIT_MIN = "limit_min";
+    /** Message suggestions on Tinder (off unless turned on). Hinge always gets them, Breeze never. */
+    public static final String TINDER_MSGS = "tinder_msgs";
     public static final int DEFAULT_LIMIT_MIN = 45;
 
     private Prefs() {}

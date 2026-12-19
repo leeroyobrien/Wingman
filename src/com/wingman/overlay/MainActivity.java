@@ -352,6 +352,18 @@ public class MainActivity extends Activity {
         language = field(set, "Tip language", "Empty = same as the chat", Prefs.str(this, Prefs.LANGUAGE), false);
         limit = field(set, "Daily limit in minutes (0 = no limit)", "45", String.valueOf(Prefs.limitMinutes(this)), false);
         limit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        final android.widget.Switch tinderMsgs = new android.widget.Switch(this);
+        tinderMsgs.setText("Message suggestions on Tinder");
+        tinderMsgs.setTextColor(Theme.TEXT);
+        tinderMsgs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tinderMsgs.setPadding(0, dp(16), 0, 0);
+        tinderMsgs.setChecked(Prefs.get(this).getBoolean(Prefs.TINDER_MSGS, false));
+        tinderMsgs.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                Prefs.get(MainActivity.this).edit().putBoolean(Prefs.TINDER_MSGS, on).apply();
+            }
+        });
+        set.addView(tinderMsgs);
 
         Button save = button("Save", Theme.FIB[0], true);
         save.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { save(); toast("Saved"); } });

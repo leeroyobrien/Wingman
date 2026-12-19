@@ -67,14 +67,18 @@ public final class ClaudeClient {
 
         String userText = "My type: " + (myType.isEmpty() ? "(not set)" : myType) + "\n"
                 + "About me: " + (aboutMe.isEmpty() ? "(not set)" : aboutMe) + "\n"
+                + "Message suggestions wanted on: Hinge" + (Prefs.get(ctx).getBoolean(Prefs.TINDER_MSGS, false) ? ", Tinder" : "")
+                + ". On other apps (Breeze never) leave suggestions empty, except rewrites of my own profile.\n"
                 + "What should I know about this screen?";
 
         JSONObject schema = new JSONObject()
                 .put("type", "object")
                 .put("additionalProperties", false)
-                .put("required", new JSONArray().put("screen").put("headline").put("suggestions")
+                .put("required", new JSONArray().put("app").put("screen").put("headline").put("suggestions")
                         .put("person_summary").put("type_verdict").put("type_note").put("desperate").put("desperate_note").put("next_move").put("red_flags").put("tip"))
                 .put("properties", new JSONObject()
+                        .put("app", new JSONObject().put("type", "string")
+                                .put("enum", new JSONArray().put("tinder").put("hinge").put("breeze").put("other")))
                         .put("screen", new JSONObject().put("type", "string")
                                 .put("enum", new JSONArray().put("profile").put("chat").put("my_profile").put("other")))
                         .put("headline", new JSONObject().put("type", "string")
