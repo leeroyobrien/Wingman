@@ -112,7 +112,7 @@ public class OverlayService extends Service {
     private WindowManager.LayoutParams popupLp;
     private GradientDrawable bubbleRing;
     private boolean busy;
-    private boolean warned, halfShown;
+    private boolean warned;
     private long lastTick;
     private static final long TICK_MS = 30000;
     private final Runnable ticker = new Runnable() { @Override public void run() { tick(); } };
@@ -199,21 +199,52 @@ public class OverlayService extends Service {
     private void tick() {
         long now = System.currentTimeMillis();
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
-        if (pm.isInteractive()) Prefs.addUsed(this, Math.min(now - lastTick, TICK_MS * 2));
+        String app = null;
+        if (pm.isInteractive()) {
+            long ms = Math.min(now - lastTick, TICK_MS * 2);
+            if (SwipeWatcher.instance != null) {
+                // Automatic mode knows which app is open: only dating-app time counts.
+                app = SwipeWatcher.currentApp();
+                if (app != null) Prefs.addUsed(this, app, ms);
+            } else {
+                // Without it, count the time towards the last dating app Wingman saw or opened.
+                app = Prefs.get(this).getString("last_app", null);
+                if (!isDating(app)) app = null;
+                Prefs.addUsed(this, app, ms);
+            }
+        }
         lastTick = now;
         int lim = Prefs.limitMinutes(this);
         long left = lim * 60000L - Prefs.usedToday(this);
         if (lim > 0 && left <= 0) { timeUp(); return; }
-        if (lim > 0 && !halfShown && left <= lim * 30000L && left > 5 * 60000L && !busy) {
-            halfShown = true;
-            showMessage("\uD83D\uDD04 Halfway: you've used " + (lim / 2) + " of your " + lim + " minutes today. "
-                    + "Switch apps now: try your other dating app, or take a short break and come back later.");
+        if (lim > 0 && isDating(app) && !busy && left > 5 * 60000L
+                && Prefs.appUsed(this, app) >= Prefs.shareMs(this) && !Prefs.switchTold(this, app)) {
+            Prefs.setSwitchTold(this, app);
+            showSwitch(app, lim);
         }
         if (lim > 0 && !warned && left <= 5 * 60000L && !busy) {
             warned = true;
             showMessage("\u23F0 About 5 minutes left for today. Time to wrap up your chats.");
         }
         main.postDelayed(ticker, TICK_MS);
+    }
+
+    private static boolean isDating(String app) {
+        return "tinder".equals(app) || "hinge".equals(app) || "breeze".equals(app);
+    }
+
+    /** This app used up its share of today's time: suggest one of the others. */
+    private void showSwitch(String app, int lim) {
+        StringBuilder others = new StringBuilder();
+        for (String a : Prefs.APPS) {
+            if (a.equals(app) || Prefs.appUsed(this, a) >= Prefs.shareMs(this)) continue;
+            if (others.length() > 0) others.append(" or ");
+            others.append(Prefs.nameOf(a));
+        }
+        long share = Prefs.shareMs(this) / 60000L;
+        String msg = "\uD83D\uDD04 That's your " + share + " minutes on " + Prefs.nameOf(app) + " for today. ";
+        msg += others.length() > 0 ? "Switch to " + others + " now." : "Take a break, or use the minutes you have left wisely.";
+        showMessage(msg);
     }
 
     private void timeUp() {
@@ -646,6 +677,7 @@ public class OverlayService extends Service {
 
         JSONArray sug = r.optJSONArray("suggestions");
         String app = r.optString("app");
+        if (isDating(app)) Prefs.get(this).edit().putString("last_app", app).apply();
         boolean profileDone = !"profile".equals(r.optString("screen")) || r.optBoolean("profile_complete");
         boolean wantMsgs = focusMode || "my_profile".equals(r.optString("screen")) || "hinge".equals(app) || "other".equals(app)
                 || ("tinder".equals(app) && Prefs.get(this).getBoolean(Prefs.TINDER_MSGS, false));

@@ -18,6 +18,24 @@ public class SwipeWatcher extends AccessibilityService {
     private static final String[] LIKE = {"like", "heart", "rose", "super like", "superlike", "vind ik leuk"};
     private static final String[] PASS = {"nope", "pass", "skip", "dislike", "not interested"};
     private long lastRecord;
+    static SwipeWatcher instance;
+    static volatile String lastPkg;
+    static volatile long lastPkgAt;
+
+    /** The dating app on screen right now (tinder / hinge / breeze), or null if it's another app. */
+    static String currentApp() {
+        SwipeWatcher w = instance;
+        if (w == null) return null;
+        try {
+            AccessibilityNodeInfo root = w.getRootInActiveWindow();
+            if (root != null && root.getPackageName() != null) {
+                String pkg = root.getPackageName().toString();
+                if (!pkg.equals(w.getPackageName())) return Prefs.appFor(pkg);
+            }
+        } catch (Exception ignored) {}
+        // No window info: use the app we last saw events from, if that was recent.
+        return System.currentTimeMillis() - lastPkgAt < 90000 ? Prefs.appFor(lastPkg) : null;
+    }
 
     public static boolean isOn(Context c) {
         String list = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
@@ -28,6 +46,7 @@ public class SwipeWatcher extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
         int type = e.getEventType();
+        if (e.getPackageName() != null) { lastPkg = e.getPackageName().toString(); lastPkgAt = System.currentTimeMillis(); }
         if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) { OverlayService.onScrolled(); return; }
         final String label = describe(e);
         final String app = String.valueOf(e.getPackageName());
@@ -119,7 +138,10 @@ public class SwipeWatcher extends AccessibilityService {
 
     @Override public void onInterrupt() {}
 
+    @Override public void onDestroy() { if (instance == this) instance = null; super.onDestroy(); }
+
     @Override protected void onServiceConnected() {
+        instance = this;
         Toast.makeText(this, "Wingman automatic mode is on", Toast.LENGTH_SHORT).show();
         debug("service connected");
     }

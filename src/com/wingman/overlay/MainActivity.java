@@ -173,9 +173,12 @@ public class MainActivity extends Activity {
 
         label(c, "Open a dating app");
         LinearLayout apps = new LinearLayout(this);
-        apps.addView(appButton("Tinder", "com.tinder", Theme.FIB[0]), tileLp(true));
-        apps.addView(appButton("Hinge", "co.hinge.app", Theme.FIB[2]), tileLp(true));
-        apps.addView(appButton("Breeze", "social.breeze.breeze_app", Theme.FIB[4]), tileLp(false));
+        tiles[0] = appButton("Tinder", "com.tinder", Theme.FIB[0]);
+        tiles[1] = appButton("Hinge", "co.hinge.app", Theme.FIB[2]);
+        tiles[2] = appButton("Breeze", "social.breeze.breeze_app", Theme.FIB[4]);
+        apps.addView(tiles[0], tileLp(true));
+        apps.addView(tiles[1], tileLp(true));
+        apps.addView(tiles[2], tileLp(false));
         c.addView(apps);
 
         bubbleBtn = button("Start the bubble", Theme.FIB[0], true);
@@ -442,6 +445,8 @@ public class MainActivity extends Activity {
         return lp;
     }
 
+    private final Button[] tiles = new Button[3];
+
     private Button appButton(String label, final String pkg, int color) {
         Button b = button(label, color, false);
         b.setBackground(Theme.round(Theme.CARD, dp(16), 0, 0));
@@ -453,6 +458,7 @@ public class MainActivity extends Activity {
     }
 
     private void openApp(String pkg) {
+        Prefs.get(this).edit().putString("last_app", Prefs.appFor(pkg)).apply();
         if (getPackageManager().getLaunchIntentForPackage(pkg) == null) {
             toast("That app isn't installed. Opening the Play Store.");
             try {
@@ -567,6 +573,13 @@ public class MainActivity extends Activity {
         statLiked.setText(String.valueOf(n[2]));
         int lim = Prefs.limitMinutes(this);
         statMinutes.setText((Prefs.usedToday(this) / 60000L) + (lim > 0 ? "/" + lim : ""));
+        for (int i = 0; i < 3; i++) {
+            if (tiles[i] == null) continue;
+            String a = Prefs.APPS[i];
+            String mins = (Prefs.appUsed(this, a) / 60000L) + (lim > 0 ? "/" + (Prefs.shareMs(this) / 60000L) : "") + " min";
+            tiles[i].setText(Prefs.nameOf(a) + "\n" + mins);
+            tiles[i].setAllCaps(false);
+        }
         refreshBubbleButton();
         watcherBtn.setVisibility(SwipeWatcher.isOn(this) ? View.GONE : View.VISIBLE);
     }

@@ -48,8 +48,55 @@ public final class Prefs {
         return today().equals(p.getString("used_day", "")) ? p.getLong("used_ms", 0) : 0;
     }
 
-    public static void addUsed(Context c, long ms) {
-        get(c).edit().putString("used_day", today()).putLong("used_ms", usedToday(c) + ms).apply();
+    public static final String[] APPS = {"tinder", "hinge", "breeze"};
+
+    /** tinder / hinge / breeze for a package name, or null for any other app. */
+    public static String appFor(String pkg) {
+        if (pkg == null) return null;
+        if (pkg.startsWith("com.tinder")) return "tinder";
+        if (pkg.startsWith("co.hinge")) return "hinge";
+        if (pkg.startsWith("social.breeze")) return "breeze";
+        return null;
+    }
+
+    public static String nameOf(String app) {
+        if ("tinder".equals(app)) return "Tinder";
+        if ("hinge".equals(app)) return "Hinge";
+        if ("breeze".equals(app)) return "Breeze";
+        return "the dating app";
+    }
+
+    /** Adds time to today's total and, when known, to that app's own count. */
+    public static void addUsed(Context c, String app, long ms) {
+        SharedPreferences p = get(c);
+        boolean fresh = today().equals(p.getString("used_day", ""));
+        SharedPreferences.Editor e = p.edit().putString("used_day", today());
+        if (!fresh) { for (String a : APPS) e.putLong("used_ms_" + a, 0); e.remove("switch_told"); }
+        e.putLong("used_ms", (fresh ? p.getLong("used_ms", 0) : 0) + ms);
+        if (app != null) e.putLong("used_ms_" + app, (fresh ? p.getLong("used_ms_" + app, 0) : 0) + ms);
+        e.apply();
+    }
+
+    /** Milliseconds spent in one dating app today. */
+    public static long appUsed(Context c, String app) {
+        SharedPreferences p = get(c);
+        return today().equals(p.getString("used_day", "")) ? p.getLong("used_ms_" + app, 0) : 0;
+    }
+
+    /** Each app's share of the daily limit: the limit split evenly over the three apps. */
+    public static long shareMs(Context c) {
+        return limitMinutes(c) * 60000L / APPS.length;
+    }
+
+    /** Whether the "switch apps" message was already shown today for this app. */
+    public static boolean switchTold(Context c, String app) {
+        SharedPreferences p = get(c);
+        return today().equals(p.getString("used_day", "")) && p.getString("switch_told", "").contains(app);
+    }
+
+    public static void setSwitchTold(Context c, String app) {
+        SharedPreferences p = get(c);
+        p.edit().putString("switch_told", p.getString("switch_told", "") + app + ",").apply();
     }
 
     public static boolean limitReached(Context c) {
