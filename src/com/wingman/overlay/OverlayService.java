@@ -180,7 +180,7 @@ public class OverlayService extends Service {
             startCapture();
         }
         running = true;
-        if (bubble == null) { addBubble(); toast("Wingman is on: look for the little paperclip on the right side"); }
+        if (bubble == null) { addBubble(); toast("Wingman is on. Tap the paperclip for tips, or hold it to point at something to reply to"); }
         lastTick = System.currentTimeMillis();
         main.removeCallbacks(ticker);
         main.postDelayed(ticker, TICK_MS);
@@ -425,6 +425,24 @@ public class OverlayService extends Service {
 
     private View aimView;
 
+    /** A clear button to point at one thing (a photo, a prompt, a message) and get messages about it. */
+    private TextView aimPill() {
+        TextView p = new TextView(this);
+        p.setText("\uD83C\uDFAF  Point at something to reply to");
+        p.setTextColor(Theme.onColor(Theme.FIB[0]));
+        p.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        p.setTypeface(Typeface.DEFAULT_BOLD);
+        p.setGravity(Gravity.CENTER);
+        p.setPadding(dp(12), dp(10), dp(12), dp(10));
+        p.setBackground(Theme.round(Theme.FIB[0], dp(20), 0, 0));
+        p.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { startAim(); } });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(6), dp(6), dp(4));
+        p.setLayoutParams(lp);
+        return p;
+    }
+
     private void startAim() {
         longPressed = true;
         if (busy || Prefs.limitReached(this)) return;
@@ -437,7 +455,6 @@ public class OverlayService extends Service {
         lp.gravity = Gravity.TOP | Gravity.START;
         aimView = v;
         wm.addView(v, lp);
-        toast("Teken een kader rond waarop je wil reageren");
     }
 
     private void endAim(final android.graphics.RectF box) {
@@ -461,12 +478,45 @@ public class OverlayService extends Service {
             stroke.setStyle(android.graphics.Paint.Style.STROKE);
             stroke.setStrokeWidth(dp(3));
             stroke.setColor(Theme.FIB[0]);
-            shade.setColor(0x55000000);
+            shade.setColor(0x77000000);
+            text.setColor(Color.WHITE);
+            text.setTextSize(dp(20));
+            text.setTypeface(Typeface.DEFAULT_BOLD);
+            text.setTextAlign(android.graphics.Paint.Align.CENTER);
+            small.setColor(0xCCFFFFFF);
+            small.setTextSize(dp(15));
+            small.setTextAlign(android.graphics.Paint.Align.CENTER);
+            banner.setColor(Theme.FIB[0]);
+            fill.setColor(0x33FFFFFF);
         }
+
+        private final android.graphics.Paint text = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint small = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint banner = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint fill = new android.graphics.Paint();
 
         @Override protected void onDraw(android.graphics.Canvas c) {
             c.drawRect(0, 0, getWidth(), getHeight(), shade);
-            if (drawing) c.drawRect(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1), stroke);
+            float cx = getWidth() / 2f;
+            if (drawing) {
+                android.graphics.RectF r = new android.graphics.RectF(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
+                c.drawRect(r, fill);
+                c.drawRect(r, stroke);
+                return;
+            }
+            // Instructions, shown until you start drawing.
+            float top = dp(90);
+            c.drawRoundRect(new android.graphics.RectF(dp(16), top, getWidth() - dp(16), top + dp(150)), dp(20), dp(20), banner);
+            c.drawText("\uD83C\uDFAF What do you want to reply to?", cx, top + dp(42), text);
+            c.drawText("Drag your finger over it to draw a box:", cx, top + dp(78), small);
+            c.drawText("a photo, a prompt or a message.", cx, top + dp(102), small);
+            c.drawText("Tap without dragging to cancel.", cx, top + dp(132), small);
+            // A small example box so it's clear what "draw a box" means.
+            float bw = dp(140), bh = dp(90), by = getHeight() / 2f - bh / 2f;
+            android.graphics.Paint dash = new android.graphics.Paint(stroke);
+            dash.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(10), dp(8)}, 0));
+            c.drawRect(cx - bw / 2f, by, cx + bw / 2f, by + bh, dash);
+            c.drawText("like this", cx, by + bh + dp(26), small);
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -697,6 +747,7 @@ public class OverlayService extends Service {
         else title = r.optString("headline", "Wingman");
         if (profile && !r.optBoolean("profile_complete") && !focusMode) title += "  \u00B7  scroll verder";
         LinearLayout card = newCard(title);
+        card.addView(aimPill());
 
         // Profile pop-up: is she your type, and anything to watch out for.
         if (profile && !focusMode) {

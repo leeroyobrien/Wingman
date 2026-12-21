@@ -195,6 +195,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams blp = fullLp();
         blp.topMargin = dp(28);
         c.addView(bubbleBtn, blp);
+        TextView how = new TextView(this);
+        how.setText("Tap the paperclip for tips. To get messages about one thing, like a photo, a prompt or a message, "
+                + "tap \uD83C\uDFAF Point at something in the pop-up (or hold the paperclip) and draw a box around it.");
+        how.setTextColor(Theme.MUTED);
+        how.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        how.setPadding(dp(4), dp(10), dp(4), 0);
+        c.addView(how);
 
         status = new TextView(this);
         status.setTextColor(Theme.MUTED);
