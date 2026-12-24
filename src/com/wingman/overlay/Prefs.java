@@ -13,6 +13,21 @@ public final class Prefs {
     /** Message suggestions on Tinder (off unless turned on). Hinge always gets them, Breeze never. */
     public static final String TINDER_MSGS = "tinder_msgs";
     public static final int DEFAULT_LIMIT_MIN = 45;
+    /** Free mode: no API key, no AI. Tips come from the screen text and the user's own lists. */
+    public static final String FREE_MODE = "free_mode";
+    public static final String GOOD_SIGNS = "good_signs";
+    public static final String DEALBREAKERS = "dealbreakers";
+    public static final String AGE_MIN = "age_min";
+    public static final String AGE_MAX = "age_max";
+
+    /** Free mode is on when switched on, or when there's no API key at all. */
+    public static boolean isFree(Context c) {
+        return get(c).getBoolean(FREE_MODE, false) || str(c, API_KEY).isEmpty();
+    }
+
+    public static int intOf(Context c, String key) {
+        try { return Integer.parseInt(str(c, key)); } catch (NumberFormatException e) { return 0; }
+    }
 
     private Prefs() {}
 

@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PHOTOS = 3;
     private static final int MAX_PHOTOS = 20;
 
-    private EditText apiKey, myType, aboutMe, language, limit;
+    private EditText apiKey, myType, aboutMe, language, limit, goodSigns, dealbreakers, ageMin, ageMax;
     private TextView status, stats;
     private TextView photoBtn;
     private String pendingApp; // dating app to open once the bubble is on
@@ -355,7 +355,31 @@ public class MainActivity extends Activity {
     private LinearLayout buildSettings() {
         LinearLayout set = column();
         pageTitle(set, "Settings", false);
-        apiKey = field(set, "Claude API key", "sk-ant-...", Prefs.str(this, Prefs.API_KEY), false);
+        final android.widget.Switch free = new android.widget.Switch(this);
+        free.setText("Free mode: no API key, no AI. Wingman reads the profile on your phone and picks openers "
+                + "from its own list. \u2728 Ask Claude sends the screenshot to the free Claude app.");
+        free.setTextColor(Theme.TEXT);
+        free.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        free.setPadding(0, dp(8), 0, dp(4));
+        free.setChecked(Prefs.isFree(this));
+        free.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                Prefs.get(MainActivity.this).edit().putBoolean(Prefs.FREE_MODE, on).apply();
+                if (!on && Prefs.str(MainActivity.this, Prefs.API_KEY).isEmpty() && apiKey.getText().toString().trim().isEmpty()) {
+                    toast("Add your Claude API key below to switch free mode off");
+                }
+            }
+        });
+        set.addView(free);
+        goodSigns = field(set, "Free mode: good signs (comma separated)", "goth, tattoos, dog, sarcastic",
+                Prefs.str(this, Prefs.GOOD_SIGNS), true);
+        dealbreakers = field(set, "Free mode: dealbreakers (comma separated)", "words that mean no",
+                Prefs.str(this, Prefs.DEALBREAKERS), true);
+        ageMin = field(set, "Age from", "20", Prefs.str(this, Prefs.AGE_MIN), false);
+        ageMin.setInputType(InputType.TYPE_CLASS_NUMBER);
+        ageMax = field(set, "Age to", "28", Prefs.str(this, Prefs.AGE_MAX), false);
+        ageMax.setInputType(InputType.TYPE_CLASS_NUMBER);
+        apiKey = field(set, "Claude API key (optional in free mode)", "sk-ant-...", Prefs.str(this, Prefs.API_KEY), false);
         apiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         myType = field(set, "My type", "Who you're looking for", Prefs.str(this, Prefs.MY_TYPE), true);
         aboutMe = field(set, "About me", "Helps it write in your style", Prefs.str(this, Prefs.ABOUT_ME), true);
@@ -625,6 +649,10 @@ public class MainActivity extends Activity {
                 .putString(Prefs.ABOUT_ME, aboutMe.getText().toString().trim())
                 .putString(Prefs.LANGUAGE, language.getText().toString().trim())
                 .putString(Prefs.LIMIT_MIN, limit.getText().toString().trim())
+                .putString(Prefs.GOOD_SIGNS, goodSigns.getText().toString().trim())
+                .putString(Prefs.DEALBREAKERS, dealbreakers.getText().toString().trim())
+                .putString(Prefs.AGE_MIN, ageMin.getText().toString().trim())
+                .putString(Prefs.AGE_MAX, ageMax.getText().toString().trim())
                 .apply();
     }
 
@@ -639,9 +667,8 @@ public class MainActivity extends Activity {
                     .show();
             return;
         }
-        if (apiKey.getText().toString().trim().isEmpty()) {
-            toast("Add your Claude API key first");
-            return;
+        if (Prefs.isFree(this) && !SwipeWatcher.isOn(this)) {
+            toast("Free mode works best with automatic mode on: that's how it reads the profile");
         }
         if (!Settings.canDrawOverlays(this)) {
             toast("Allow Wingman to \"display over other apps\", then come back and press Start again");

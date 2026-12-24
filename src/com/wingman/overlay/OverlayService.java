@@ -67,13 +67,16 @@ public class OverlayService extends Service {
     /** You scrolled in the dating app: if this profile isn't fully seen yet, look again once you stop. */
     public static void onScrolled() {
         final OverlayService s = instance;
-        if (s == null || !profileIncomplete) return;
+        if (s == null) return;
+        boolean freeRefresh = Prefs.isFree(s) && s.popup != null && s.lastWasProfile;
+        if (!profileIncomplete && !freeRefresh) return;
         s.main.removeCallbacks(s.autoRescan);
         s.main.postDelayed(s.autoRescan, 1500);
     }
 
     private final Runnable autoRescan = new Runnable() { @Override public void run() {
-        if (busy || aimView != null || Prefs.limitReached(OverlayService.this) || !profileIncomplete) return;
+        if (busy || aimView != null || Prefs.limitReached(OverlayService.this)) return;
+        if (!profileIncomplete && !(Prefs.isFree(OverlayService.this) && popup != null && lastWasProfile)) return;
         removePopup();
         onBubbleTap();
     } };
@@ -556,6 +559,7 @@ public class OverlayService extends Service {
         bubble.setVisibility(View.INVISIBLE);
         grab(new BitmapCallback() { @Override public void onBitmap(final Bitmap bmp) {
             bubble.setVisibility(View.VISIBLE);
+            if (Prefs.isFree(OverlayService.this)) { busy = false; freeScan(bmp, box); return; }
             if (bmp == null) {
                 busy = false;
                 showMessage("I couldn't see the screen. Stop and start the bubble again from the Wingman app.");
@@ -595,6 +599,133 @@ public class OverlayService extends Service {
                 } });
             } }).start();
         } });
+    }
+
+    // ---------- free mode ----------
+
+    private Bitmap lastShot;
+    private String askApp;
+    private boolean askChat, askFocus, lastWasProfile;
+
+    /** Free mode: read the screen text on the phone and answer from the lists and the opener bank. */
+    private void freeScan(Bitmap bmp, android.graphics.RectF box) {
+        String app = knownApp(this);
+        boolean chat = SwipeWatcher.chatOpen();
+        lastShot = bmp == null ? null : (box != null ? markBox(bmp, box) : bmp);
+        askApp = app; askChat = chat; askFocus = box != null;
+        if (SwipeWatcher.instance == null) {
+            LinearLayout card = newCard("Wingman (free)");
+            card.addView(line("Free mode reads the profile through automatic mode, which is off. "
+                    + "Turn it on from the Wingman home screen. Until then, ask Claude:", Theme.TEXT, false));
+            card.addView(pillRow(false));
+            showCard(card);
+            return;
+        }
+        String text = SwipeWatcher.readText(box);
+        if (!chat && box == null) {
+            // Same profile, scrolled further: add the new text to what was already read.
+            if (lastWasProfile && System.currentTimeMillis() - lastPersonAt < 180000 && !profileNotes.isEmpty()) {
+                text = merge(profileNotes, text);
+            }
+            profileNotes = text;
+            lastPerson = text.length() > 400 ? text.substring(0, 400) : text;
+            lastPersonAt = System.currentTimeMillis();
+        }
+        lastWasProfile = !chat && box == null;
+        profileIncomplete = false;
+        JSONObject r = FreeCoach.analyze(this, text, app, chat, chat ? SwipeWatcher.draft() : "", box != null);
+        focusMode = box != null;
+        showTips(r); logTips(r);
+        focusMode = false;
+    }
+
+    private static String merge(String a, String b) {
+        java.util.LinkedHashSet<String> parts = new java.util.LinkedHashSet<String>();
+        for (String p : (a + " \u00B7 " + b).split(" \u00B7 ")) if (!p.trim().isEmpty()) parts.add(p.trim());
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) { if (sb.length() > 0) sb.append(" \u00B7 "); sb.append(p); }
+        String out = sb.toString();
+        return out.length() > 6000 ? out.substring(0, 6000) : out;
+    }
+
+    /**
+     * Sends the screenshot and a ready-made question to the free Claude app. The question is also
+     * copied, in case the app doesn't fill it in. The user sends it themselves.
+     */
+    private void askClaude() {
+        String q = FreeCoach.question(this, askApp, askChat, askFocus);
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("wingman", q));
+        android.net.Uri uri = (lastShot != null && !looksBlack(lastShot)) ? saveShot(lastShot) : null;
+        Intent send = new Intent(Intent.ACTION_SEND);
+        if (uri != null) {
+            send.setType("image/jpeg");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } else {
+            send.setType("text/plain");
+        }
+        send.putExtra(Intent.EXTRA_TEXT, q);
+        send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        minimizePopup();
+        try {
+            startActivity(new Intent(send).setPackage("com.anthropic.claude"));
+            toast(uri != null ? "Screenshot sent to Claude. If the question isn't there, paste it: it's copied."
+                    : "Question copied. Add a screenshot in Claude if you want.");
+        } catch (android.content.ActivityNotFoundException e) {
+            try {
+                startActivity(Intent.createChooser(send, "Ask Claude").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                toast("The Claude app isn't installed. Pick an app; the question is copied.");
+            } catch (Exception e2) { toast("Couldn't open Claude. The question is copied."); }
+        }
+    }
+
+    /** Saves the screenshot in Pictures/Wingman so Claude can read it. Keeps only the newest one. */
+    private android.net.Uri saveShot(Bitmap b) {
+        if (Build.VERSION.SDK_INT < 29) return null;
+        try {
+            android.content.ContentResolver cr = getContentResolver();
+            String old = Prefs.get(this).getString("ask_shot", "");
+            if (!old.isEmpty()) { try { cr.delete(android.net.Uri.parse(old), null, null); } catch (Exception ignored) {} }
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "wingman_ask_" + System.currentTimeMillis() + ".jpg");
+            v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            v.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Wingman");
+            android.net.Uri uri = cr.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) return null;
+            java.io.OutputStream out = cr.openOutputStream(uri);
+            b.compress(Bitmap.CompressFormat.JPEG, 88, out);
+            out.close();
+            Prefs.get(this).edit().putString("ask_shot", uri.toString()).apply();
+            return uri;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** The point button, and in free mode an "Ask Claude" button next to it. */
+    private View pillRow(boolean withAim) {
+        boolean free = Prefs.isFree(this);
+        if (!free) return aimPill();
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        rl.setMargins(0, dp(6), dp(6), dp(4));
+        row.setLayoutParams(rl);
+        if (withAim) {
+            TextView aim = aimPill();
+            aim.setText("\uD83C\uDFAF Point at something");
+            LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            al.rightMargin = dp(6);
+            row.addView(aim, al);
+        }
+        TextView ask = aimPill();
+        ask.setText("\u2728 Ask Claude");
+        ask.setTextColor(Theme.TEXT);
+        ask.setBackground(Theme.round(Theme.FIELD, dp(20), Theme.FIB[3], dp(1)));
+        ask.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { askClaude(); } });
+        row.addView(ask, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        return row;
     }
 
     // ---------- pop-up ----------
@@ -746,8 +877,9 @@ public class OverlayService extends Service {
         else if ("match".equals(verdict)) title = "Your type";
         else title = r.optString("headline", "Wingman");
         if (profile && !r.optBoolean("profile_complete") && !focusMode) title += "  \u00B7  scroll verder";
+        if (Prefs.isFree(this) && !title.contains("(free)")) title += "  \u00B7  free";
         LinearLayout card = newCard(title);
-        card.addView(aimPill());
+        card.addView(pillRow(true));
 
         // Profile pop-up: is she your type, and anything to watch out for.
         if (profile && !focusMode) {

@@ -177,6 +177,68 @@ public class SwipeWatcher extends AccessibilityService {
         return false;
     }
 
+    /**
+     * All the text the phone can read in the open dating app (for free mode). With a box, only text
+     * inside that part of the screen.
+     */
+    static String readText(android.graphics.RectF box) {
+        SwipeWatcher w = instance;
+        if (w == null) return "";
+        AccessibilityNodeInfo root;
+        try { root = w.getRootInActiveWindow(); } catch (Exception e) { return ""; }
+        if (root == null) return "";
+        StringBuilder sb = new StringBuilder();
+        readAll(root, sb, 0, box);
+        return sb.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    private static void readAll(AccessibilityNodeInfo n, StringBuilder sb, int depth, android.graphics.RectF box) {
+        if (n == null || depth > 40 || sb.length() > 4000) return;
+        if (n.isEditable()) return; // that's the user's own draft, not the profile
+        CharSequence t = n.getText() != null ? n.getText() : n.getContentDescription();
+        if (t != null && t.length() > 1) {
+            boolean in = true;
+            if (box != null) {
+                android.graphics.Rect r = new android.graphics.Rect();
+                n.getBoundsInScreen(r);
+                in = n.isVisibleToUser() && android.graphics.RectF.intersects(box, new android.graphics.RectF(r));
+            }
+            if (in) sb.append(t).append(" \u00B7 ");
+        }
+        for (int i = 0; i < n.getChildCount(); i++) readAll(n.getChild(i), sb, depth + 1, box);
+    }
+
+    /** True when the open screen has a message box, which means it's a chat. */
+    static boolean chatOpen() {
+        SwipeWatcher w = instance;
+        if (w == null) return false;
+        try { return hasEditable(w.getRootInActiveWindow(), 0); } catch (Exception e) { return false; }
+    }
+
+    /** What the user has typed in the message box so far (not the grey hint), or "". */
+    static String draft() {
+        SwipeWatcher w = instance;
+        if (w == null) return "";
+        try {
+            AccessibilityNodeInfo e = findEditable(w.getRootInActiveWindow(), 0);
+            if (e == null || e.getText() == null) return "";
+            if (e.isShowingHintText()) return "";
+            CharSequence hint = e.getHintText();
+            String t = e.getText().toString();
+            return hint != null && t.equals(hint.toString()) ? "" : t;
+        } catch (Exception ex) { return ""; }
+    }
+
+    private static AccessibilityNodeInfo findEditable(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 25) return null;
+        if (n.isEditable() && n.isVisibleToUser()) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo f = findEditable(n.getChild(i), depth + 1);
+            if (f != null) return f;
+        }
+        return null;
+    }
+
     /** The visible text of the profile (name, age, bio), as a fallback description. */
     private String screenText() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
